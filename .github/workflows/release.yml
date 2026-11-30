@@ -229,7 +229,8 @@ jobs:
     needs: release
     permissions:
       contents: write
-      pages: write
-      id-token: write
+      actions: write
     # Releases created with GITHUB_TOKEN do not dispatch release-event workflows.
+    # sync-release-site.yml commits updated site/ facts to main, dispatches
+    # site-deploy.yml on main, and waits for Pages deployment + live verification.
     uses: ./.github/workflows/sync-release-site.yml
