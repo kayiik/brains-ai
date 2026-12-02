@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -634,6 +635,14 @@ def test_cli_end_to_end_and_malformed_json(tmp_path, mode):
     assert {path.name: path.read_bytes() for path in site.iterdir()} == previous
 
 
+_PINNED_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _assert_pinned_action(uses: str, expected_action: str) -> None:
+    action, sep, ref = uses.partition("@")
+    assert sep == "@" and action == expected_action and _PINNED_SHA_RE.fullmatch(ref), uses
+
+
 def test_workflow_release_hook_permissions_and_pages_repair():
     workflow = yaml.safe_load((ROOT / ".github/workflows/sync-release-site.yml").read_text())
     triggers = workflow.get("on", workflow.get(True))
@@ -672,9 +681,9 @@ def test_workflow_release_hook_permissions_and_pages_repair():
     assert '-- "${pages[@]}"' in push["run"]
     assert "git push origin HEAD:main" in push["run"]
     assert "--force" not in push["run"]
-    assert steps[-2]["uses"] == "actions/configure-pages@v5"
+    _assert_pinned_action(steps[-2]["uses"], "actions/configure-pages")
     assert "enablement" not in steps[-2].get("with", {})
-    assert steps[-1]["uses"] == "actions/upload-pages-artifact@v3"
+    _assert_pinned_action(steps[-1]["uses"], "actions/upload-pages-artifact")
     assert steps[-1]["with"] == {"path": "site"}
     assert "if" not in steps[-1]
     release_workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
@@ -696,11 +705,15 @@ def test_site_deploy_uses_trusted_main_and_serialized_artifact_deployment():
     build = workflow["jobs"]["build"]
     assert build["if"] == "github.ref == 'refs/heads/main'"
     assert build["permissions"] == {"contents": "read", "pages": "read"}
-    assert build["steps"] == [
-        {"uses": "actions/checkout@v4", "with": {"ref": "main", "persist-credentials": False}},
-        {"uses": "actions/configure-pages@v5"},
-        {"uses": "actions/upload-pages-artifact@v3", "with": {"path": "site"}},
-    ]
+    assert len(build["steps"]) == 3
+    _assert_pinned_action(build["steps"][0]["uses"], "actions/checkout")
+    assert build["steps"][0].get("with") == {"ref": "main", "persist-credentials": False}
+    assert set(build["steps"][0]) == {"uses", "with"}
+    _assert_pinned_action(build["steps"][1]["uses"], "actions/configure-pages")
+    assert set(build["steps"][1]) == {"uses"}
+    _assert_pinned_action(build["steps"][2]["uses"], "actions/upload-pages-artifact")
+    assert build["steps"][2].get("with") == {"path": "site"}
+    assert set(build["steps"][2]) == {"uses", "with"}
     for filename, dependency in [("site-deploy.yml", "build"), ("sync-release-site.yml", "sync")]:
         publisher = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
         assert publisher["concurrency"] == {"group": "pages", "cancel-in-progress": False}
@@ -712,9 +725,12 @@ def test_site_deploy_uses_trusted_main_and_serialized_artifact_deployment():
             "name": "github-pages",
             "url": "${{ steps.deployment.outputs.page_url }}",
         }
-        assert deploy["steps"] == [
-            {"name": "Deploy GitHub Pages", "id": "deployment", "uses": "actions/deploy-pages@v4"}
-        ]
+        assert len(deploy["steps"]) == 1
+        deploy_step = deploy["steps"][0]
+        assert deploy_step["name"] == "Deploy GitHub Pages"
+        assert deploy_step["id"] == "deployment"
+        _assert_pinned_action(deploy_step["uses"], "actions/deploy-pages")
+        assert set(deploy_step) == {"name", "id", "uses"}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="requires Linux bash")

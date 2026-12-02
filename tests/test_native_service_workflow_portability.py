@@ -83,7 +83,9 @@ def test_native_service_workflow_keeps_failure_logs_separate_from_qualification(
         assert "2>" not in step["run"]
         assert "||" not in step["run"]
         assert "tee " not in step["run"]
-    uploads = [step for step in steps if step.get("uses") == "actions/upload-artifact@v4"]
+    uploads = [
+        step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")
+    ]
     assert len(uploads) == 1
     assert uploads[0]["if"] == "success()"
     assert all(
