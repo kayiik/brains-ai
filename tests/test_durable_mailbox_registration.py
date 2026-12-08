@@ -411,9 +411,9 @@ def test_windows_managed_binding_is_dpapi_protected_and_acl_verified(tmp_path) -
 
 
 def test_windows_binding_acl_proof_is_required_by_native_ci() -> None:
-    workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = (
+        Path(__file__).parents[1] / ".github" / "workflows" / "native-matrix.yml"
+    ).read_text(encoding="utf-8")
     assert "if: runner.os == 'Windows'" in workflow
     assert "-k windows_managed_binding_is_dpapi_protected_and_acl_verified" in workflow
 

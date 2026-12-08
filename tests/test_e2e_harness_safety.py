@@ -225,7 +225,7 @@ def test_real_cli_uat_uses_owned_isolation_and_real_resume_contracts() -> None:
 def test_claude_wakeup_probe_is_pinned_checked_and_isolated() -> None:
     script = _text(CLAUDE_WAKEUP_UAT)
     dockerfile = _text(DOCKER_CLI_UAT_FILE)
-    workflow = _text(ROOT / ".github" / "workflows" / "ci.yml")
+    workflow = _text(ROOT / ".github" / "workflows" / "native-matrix.yml")
 
     assert "ARG CLAUDE_VERSION=2.1.259" in dockerfile
     assert "COPY tests/uat/claude_wakeup_probe.py" in dockerfile

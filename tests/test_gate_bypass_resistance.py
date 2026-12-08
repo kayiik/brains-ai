@@ -563,6 +563,11 @@ _KNOWN_UNGOVERNED_EXEC = (
     SRC / "brains/service/windows_runner.py",
     SRC / "brains/context/freshness.py",
     SRC / "brains/daemon/detect.py",
+    # Operator/daemon-invoked generic ACP launcher plugin: spawns an
+    # ACP-compatible agent subprocess with a strictly allowlisted,
+    # host-secret-scrubbed environment (build_sanitized_env) and routes native
+    # ACP permission requests through durable Brains Decision Records.
+    SRC / "brains/launcher/acp.py",
 )
 
 _GOVERNED_MODULES = (

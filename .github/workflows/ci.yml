@@ -25,7 +25,7 @@ name: ci
 on:
   workflow_dispatch:
   push:
-    branches: [main, staging]
+    branches: [main]
   pull_request:
     branches: [main, staging]
 
@@ -114,12 +114,13 @@ jobs:
         run: uv run mypy
 
   test:
-    name: pytest (py${{ matrix.python }})
+    name: pytest (py${{ matrix.python }}, shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python: ["3.11", "3.12"]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -144,47 +145,41 @@ jobs:
         working-directory: frontend
         run: npm ci --ignore-scripts
 
-      # The AC-mapped acceptance contracts run first so a product-promise
-      # regression is attributable without reading the whole suite log.
+      # The AC-mapped acceptance contracts run first on shard 1 so a
+      # product-promise regression is attributable immediately.
       - name: Brains acceptance tests
+        if: matrix.shard == 1
         run: >
           uv run python -m pytest -q -m acceptance
           --junitxml=reports/acceptance-${{ matrix.python }}.xml
 
       - name: Prove non-zero acceptance tests executed
+        if: matrix.shard == 1
         run: uv run python scripts/check_junit_nonzero.py reports/acceptance-${{ matrix.python }}.xml
 
-      - name: Unit + integration tests
+      - name: Unit + integration tests (shard ${{ matrix.shard }}/4)
         run: >
-          uv run python -m pytest -q --maxfail=20
-          --junitxml=reports/pytest-${{ matrix.python }}.xml
-          --cov=brains
-          --cov-report=xml:coverage.xml
-          --cov-report=term-missing:skip-covered
+          uv run python scripts/run_pytest_shard.py
+          --shard-index ${{ matrix.shard }}
+          --shard-total 4
+          --
+          -q --maxfail=20
+          --junitxml=reports/pytest-${{ matrix.python }}-shard${{ matrix.shard }}.xml
 
       - name: Prove non-zero unit and integration tests executed
-        run: uv run python scripts/check_junit_nonzero.py reports/pytest-${{ matrix.python }}.xml
+        run: >
+          uv run python scripts/check_junit_nonzero.py
+          reports/pytest-${{ matrix.python }}-shard${{ matrix.shard }}.xml
 
       - name: Upload test diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: pytest-reports-${{ matrix.python }}
+          name: pytest-reports-${{ matrix.python }}-shard${{ matrix.shard }}
           path: |
             reports/
-            coverage.xml
           retention-days: 7
           if-no-files-found: ignore
-
-      - name: Upload coverage to Codecov
-        if: matrix.python == '3.12'
-        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
-        with:
-          files: ./coverage.xml
-          flags: unittests
-          name: brains-py3.12
-          fail_ci_if_error: false
-          # Public repo — tokenless upload supported. Add CODECOV_TOKEN later if needed.
 
   migrations:
     name: migration + baseline contract

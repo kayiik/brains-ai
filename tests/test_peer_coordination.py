@@ -50,8 +50,22 @@ def migrated_template(tmp_path_factory):
     corpus = migration_registry.build_corpus()
     through_155 = MetaData()
     previous = MetaData()
+    post_155_tables = {
+        "decision_envelopes",
+        "decision_receipts",
+        "decision_policies",
+        "incoming_requests",
+        "enrolled_machines",
+        "session_turn_states",
+    }
     for table in Base.metadata.sorted_tables:
+        if table.name in post_155_tables:
+            continue
         historical = table.to_metadata(through_155)
+        if table.name == "api_credentials":
+            for col_name in ("scopes_json", "session_id"):
+                if col_name in historical.c:
+                    historical._columns.remove(historical.c[col_name])
         if table.name in {"work_assignments", "coordination_proposals"}:
             historical._columns.remove(historical.c.creator_kind)
             historical.constraints = {

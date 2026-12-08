@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).parents[1]
 PROBE = ROOT / "scripts" / "probe_native_wakeup_recovery.py"
-WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+WORKFLOW = ROOT / ".github" / "workflows" / "native-matrix.yml"
 COMMIT = "0" * 40
 DIGEST = "1" * 64
 
