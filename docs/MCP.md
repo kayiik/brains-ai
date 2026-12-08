@@ -1,6 +1,6 @@
 # MCP surface
 
-Current main exposes 89 tools over the Model Context Protocol, all prefixed `brains_`. The
+Current main exposes 90 tools over the Model Context Protocol, all prefixed `brains_`. The
 registry is filtered against `CORE_MCP_TOOLS` in `src/brains/capabilities.py` at startup.
 Tools outside that allowlist are neither registered nor callable through MCP. Actionable
 Session welcome hints recommend supported tools only.
@@ -667,10 +667,11 @@ not make its content immutable or versioned.
 
 | Tool | Purpose |
 |---|---|
-| `file_decision_request` | Ask a human and keep working |
-| `resolve_decision` | Answer. The Session that filed it may not resolve it |
+| `file_decision_request` | Ask a human (or evaluate policy-before-prompt / reuse prior identical decision) with typed options, `payload_sha256`, and optional TTL |
+| `resolve_decision` | Answer with atomic CAS, `expected_payload_sha256` verification, and receipt digest. The Session that filed it may not resolve it |
+| `wait_decision` | Durably wait for a Decision Record over SQLite and resume after an external or operator answer (survives process restarts) |
 | `route_decision` / `escalate_decision` | Assign or raise |
-| `list_open_decisions` | What is waiting |
+| `list_open_decisions` | What is waiting (failing closed on expired asks) |
 
 `file_decision_request(workspace_path, title, body="", proposed_answer=None,
 session_id=None)` files a durable ASK. The owner may enable one courtesy email per newly

@@ -118,11 +118,36 @@ def not_found(kind: str, ref: object) -> HTTPException:
 
 
 def require_operator(principal: Principal, *, operation: str) -> None:
-    """Refuse a Runtime credential on an operator/admin surface."""
+    """Refuse a Runtime, Integration, or Agent-Session credential on operator/admin surfaces."""
     if principal.is_runtime:
         raise forbidden(
             f"Runtime credentials authorize Runtime operations only; {operation} is refused"
         )
+    if principal.is_integration or principal.is_agent_session:
+        raise forbidden(
+            f"scoped {principal.credential_kind} credentials cannot access {operation}"
+        )
+
+
+def require_scope_access(principal: Principal, scope: str, *, operation: str) -> None:
+    """Allow an operator principal OR a scoped integration credential with ``scope``.
+
+    Agent-session credentials are always refused ``asks:answer`` (403);
+    integration credentials lacking ``scope`` are refused (403); Runtime
+    credentials are refused (403).
+    """
+    if principal.is_runtime:
+        raise forbidden(f"Runtime credentials cannot access {operation}")
+    if principal.is_agent_session:
+        if not principal.has_scope(scope):
+            raise forbidden(f"agent-session credential lacks required scope {scope!r}")
+        return
+    if principal.is_integration:
+        if not principal.has_scope(scope):
+            raise forbidden(f"integration credential lacks required scope {scope!r}")
+        return
+    if not principal.is_operator:
+        raise forbidden(f"principal cannot access {operation}")
 
 
 def require_scoped_principal(principal: Principal, *, operation: str) -> None:
@@ -440,6 +465,29 @@ def require_workspace_capability(
     if not can_see_workspace(principal, workspace_id):
         raise not_found(entity, ref)
     return org_id
+
+
+def require_workspace_scope(
+    principal: Principal,
+    *,
+    scope: str,
+    operator_capability: str,
+    workspace_id: int | None,
+    entity: str,
+    ref: object,
+) -> int | None:
+    """Authorize either a scoped integration credential or an operator on a Workspace."""
+    org_id = workspace_org_id(workspace_id)
+    if principal.is_integration or principal.is_agent_session:
+        require_scope_access(principal, scope, operation=scope)
+        if org_id is None or not principal.can_see_org(org_id):
+            raise not_found(entity, ref)
+        if not can_see_workspace(principal, workspace_id):
+            raise not_found(entity, ref)
+        return org_id
+    return require_workspace_capability(
+        principal, operator_capability, workspace_id, entity=entity, ref=ref
+    )
 
 
 # --------------------------------------------------------------------------- #

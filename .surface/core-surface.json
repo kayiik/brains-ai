@@ -68,6 +68,7 @@
       "src/brains/control/common.py",
       "src/brains/control/configuration.py",
       "src/brains/control/coordination.py",
+      "src/brains/control/decision_policy.py",
       "src/brains/control/decisions.py",
       "src/brains/control/durable_mail.py",
       "src/brains/control/durable_mailbox.py",
@@ -278,6 +279,8 @@
       "src/brains/storage/sql_migrations/155_peer_coordination.py",
       "src/brains/storage/sql_migrations/156_operator_work_authorship.postgresql.sql",
       "src/brains/storage/sql_migrations/156_operator_work_authorship.py",
+      "src/brains/storage/sql_migrations/157_decisions_and_scopes.postgresql.sql",
+      "src/brains/storage/sql_migrations/157_decisions_and_scopes.py",
       "src/brains/storage/sql_migrations/__init__.py",
       "src/brains/web/__init__.py",
       "src/brains/web/spa.py",
@@ -358,6 +361,7 @@
       "src/brains/control/common.py",
       "src/brains/control/configuration.py",
       "src/brains/control/coordination.py",
+      "src/brains/control/decision_policy.py",
       "src/brains/control/decisions.py",
       "src/brains/control/durable_mail.py",
       "src/brains/control/durable_mailbox.py",
@@ -568,6 +572,8 @@
       "src/brains/storage/sql_migrations/155_peer_coordination.py",
       "src/brains/storage/sql_migrations/156_operator_work_authorship.postgresql.sql",
       "src/brains/storage/sql_migrations/156_operator_work_authorship.py",
+      "src/brains/storage/sql_migrations/157_decisions_and_scopes.postgresql.sql",
+      "src/brains/storage/sql_migrations/157_decisions_and_scopes.py",
       "src/brains/storage/sql_migrations/__init__.py",
       "src/brains/web/__init__.py",
       "src/brains/web/spa.py",
@@ -638,6 +644,7 @@
       "brains/control/common.py",
       "brains/control/configuration.py",
       "brains/control/coordination.py",
+      "brains/control/decision_policy.py",
       "brains/control/decisions.py",
       "brains/control/durable_mail.py",
       "brains/control/durable_mailbox.py",
@@ -848,6 +855,8 @@
       "brains/storage/sql_migrations/155_peer_coordination.py",
       "brains/storage/sql_migrations/156_operator_work_authorship.postgresql.sql",
       "brains/storage/sql_migrations/156_operator_work_authorship.py",
+      "brains/storage/sql_migrations/157_decisions_and_scopes.postgresql.sql",
+      "brains/storage/sql_migrations/157_decisions_and_scopes.py",
       "brains/storage/sql_migrations/__init__.py",
       "brains/web/__init__.py",
       "brains/web/spa.py",
@@ -30214,6 +30223,7 @@
         "frontend/src/vite-env.d.ts": "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
       },
       "http_operations": [
+        "DELETE /v1/decision-policies/{policy_id}",
         "DELETE /v1/operator/workspaces/{slug}/claims/{session_id}",
         "DELETE /v1/operator/workspaces/{slug}/handoffs",
         "GET /admin/login",
@@ -30226,6 +30236,10 @@
         "GET /v1/approvals",
         "GET /v1/approvals/{code}",
         "GET /v1/asks",
+        "GET /v1/asks/{code}",
+        "GET /v1/asks/{code}/receipt",
+        "GET /v1/credentials/integrations",
+        "GET /v1/decision-policies",
         "GET /v1/events",
         "GET /v1/handoffs",
         "GET /v1/operator/audit",
@@ -30261,7 +30275,11 @@
         "POST /v1/approvals/{code}/escalate",
         "POST /v1/approvals/{code}/resolve",
         "POST /v1/approvals/{code}/route",
+        "POST /v1/asks",
         "POST /v1/asks/{code}/answer",
+        "POST /v1/credentials/integrations",
+        "POST /v1/credentials/integrations/{credential_id}/revoke",
+        "POST /v1/decision-policies",
         "POST /v1/operator/knowledge/{code}/resolve",
         "POST /v1/operator/mailboxes/inbox/read",
         "POST /v1/operator/mailboxes/threads/{thread_id}/read",
@@ -30301,7 +30319,13 @@
         "/v1/approvals/{code}/resolve",
         "/v1/approvals/{code}/route",
         "/v1/asks",
+        "/v1/asks/{code}",
         "/v1/asks/{code}/answer",
+        "/v1/asks/{code}/receipt",
+        "/v1/credentials/integrations",
+        "/v1/credentials/integrations/{credential_id}/revoke",
+        "/v1/decision-policies",
+        "/v1/decision-policies/{policy_id}",
         "/v1/events",
         "/v1/handoffs",
         "/v1/operator/audit",
@@ -30435,6 +30459,7 @@
         "brains_search_repo",
         "brains_set_handoff",
         "brains_start_session",
+        "brains_wait_decision",
         "brains_wait_for_request",
         "brains_wait_help_request",
         "brains_work_assignment_accept",
@@ -30552,7 +30577,7 @@
         },
         "file_decision_request": {
           "description": "",
-          "signature": "(workspace_path: str, title: str, body: str = '', proposed_answer: str | None = None, session_id: str | None = None)"
+          "signature": "(workspace_path: str, title: str, body: str = '', proposed_answer: str | None = None, session_id: str | None = None, options: list[dict] | None = None, ttl_seconds: int | None = None, reuse_prior: bool = False, tool_name: str | None = None)"
         },
         "file_help_request": {
           "description": "File help for an existing peer and return its durable code.",
@@ -30740,7 +30765,7 @@
         },
         "resolve_decision": {
           "description": "Resolve an approval request as the authenticated MCP principal.\n\n``session_id`` names the Session performing the resolution. A Session may\nnot resolve the approval it requested, and the Persona identity behind a\nrequest may not resolve it either - see\n:func:`brains.control.decisions.assert_resolver_allowed`.",
-          "signature": "(code: str, chosen: str, reasoning: str = '', status: str = 'resolved', session_id: str | None = None)"
+          "signature": "(code: str, chosen: str, reasoning: str = '', status: str = 'resolved', session_id: str | None = None, expected_payload_sha256: str | None = None)"
         },
         "resume_brain_session": {
           "description": "Re-attach to an existing brain session and get a one-call resume\npacket \u2014 last checkpoint, active claims / handoffs / tasks, unread\nmail count + preview, every tool-side session ever linked, and the\nmost recent events. Provide ``tool`` + ``tool_session_id`` to record\nthe new tool-side incarnation in the same call.",
@@ -30765,6 +30790,10 @@
         "start_session": {
           "description": "",
           "signature": "(workspace_path: str = '.', tool: str = 'codex', predecessor_session_id: str | None = None, native_tool_session_id: str | None = None, mailbox_binding_file: str | None = None, mailbox_notification_mode: str | None = None)"
+        },
+        "wait_decision": {
+          "description": "Durably wait for a Decision Record in SQLite and resume once answered or expired.",
+          "signature": "(code: str, timeout_seconds: float = 15.0)"
         },
         "wait_for_request": {
           "description": "Block until a peer-help request is routed to this session /\nworkspace, then claim it. Returns the request dict, or ``None`` on\ntimeout.",
@@ -30885,6 +30914,7 @@
         "search_repo",
         "set_handoff",
         "start_session",
+        "wait_decision",
         "wait_for_request",
         "wait_help_request",
         "work_assignment_accept",
@@ -30919,7 +30949,16 @@
         "/v1/approvals/{code}/resolve",
         "/v1/approvals/{code}/route",
         "/v1/asks",
+        "/v1/asks",
+        "/v1/asks/{code}",
         "/v1/asks/{code}/answer",
+        "/v1/asks/{code}/receipt",
+        "/v1/credentials/integrations",
+        "/v1/credentials/integrations",
+        "/v1/credentials/integrations/{credential_id}/revoke",
+        "/v1/decision-policies",
+        "/v1/decision-policies",
+        "/v1/decision-policies/{policy_id}",
         "/v1/events",
         "/v1/handoffs",
         "/v1/operator/audit",
@@ -60741,6 +60780,7 @@
         "frontend/src/vite-env.d.ts": "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
       },
       "http_operations": [
+        "DELETE /v1/decision-policies/{policy_id}",
         "DELETE /v1/operator/workspaces/{slug}/claims/{session_id}",
         "DELETE /v1/operator/workspaces/{slug}/handoffs",
         "GET /admin/login",
@@ -60753,6 +60793,10 @@
         "GET /v1/approvals",
         "GET /v1/approvals/{code}",
         "GET /v1/asks",
+        "GET /v1/asks/{code}",
+        "GET /v1/asks/{code}/receipt",
+        "GET /v1/credentials/integrations",
+        "GET /v1/decision-policies",
         "GET /v1/events",
         "GET /v1/handoffs",
         "GET /v1/operator/audit",
@@ -60788,7 +60832,11 @@
         "POST /v1/approvals/{code}/escalate",
         "POST /v1/approvals/{code}/resolve",
         "POST /v1/approvals/{code}/route",
+        "POST /v1/asks",
         "POST /v1/asks/{code}/answer",
+        "POST /v1/credentials/integrations",
+        "POST /v1/credentials/integrations/{credential_id}/revoke",
+        "POST /v1/decision-policies",
         "POST /v1/operator/knowledge/{code}/resolve",
         "POST /v1/operator/mailboxes/inbox/read",
         "POST /v1/operator/mailboxes/threads/{thread_id}/read",
@@ -60828,7 +60876,13 @@
         "/v1/approvals/{code}/resolve",
         "/v1/approvals/{code}/route",
         "/v1/asks",
+        "/v1/asks/{code}",
         "/v1/asks/{code}/answer",
+        "/v1/asks/{code}/receipt",
+        "/v1/credentials/integrations",
+        "/v1/credentials/integrations/{credential_id}/revoke",
+        "/v1/decision-policies",
+        "/v1/decision-policies/{policy_id}",
         "/v1/events",
         "/v1/handoffs",
         "/v1/operator/audit",
@@ -60962,6 +61016,7 @@
         "brains_search_repo",
         "brains_set_handoff",
         "brains_start_session",
+        "brains_wait_decision",
         "brains_wait_for_request",
         "brains_wait_help_request",
         "brains_work_assignment_accept",
@@ -61079,7 +61134,7 @@
         },
         "file_decision_request": {
           "description": "",
-          "signature": "(workspace_path: str, title: str, body: str = '', proposed_answer: str | None = None, session_id: str | None = None)"
+          "signature": "(workspace_path: str, title: str, body: str = '', proposed_answer: str | None = None, session_id: str | None = None, options: list[dict] | None = None, ttl_seconds: int | None = None, reuse_prior: bool = False, tool_name: str | None = None)"
         },
         "file_help_request": {
           "description": "File help for an existing peer and return its durable code.",
@@ -61267,7 +61322,7 @@
         },
         "resolve_decision": {
           "description": "Resolve an approval request as the authenticated MCP principal.\n\n``session_id`` names the Session performing the resolution. A Session may\nnot resolve the approval it requested, and the Persona identity behind a\nrequest may not resolve it either - see\n:func:`brains.control.decisions.assert_resolver_allowed`.",
-          "signature": "(code: str, chosen: str, reasoning: str = '', status: str = 'resolved', session_id: str | None = None)"
+          "signature": "(code: str, chosen: str, reasoning: str = '', status: str = 'resolved', session_id: str | None = None, expected_payload_sha256: str | None = None)"
         },
         "resume_brain_session": {
           "description": "Re-attach to an existing brain session and get a one-call resume\npacket \u2014 last checkpoint, active claims / handoffs / tasks, unread\nmail count + preview, every tool-side session ever linked, and the\nmost recent events. Provide ``tool`` + ``tool_session_id`` to record\nthe new tool-side incarnation in the same call.",
@@ -61292,6 +61347,10 @@
         "start_session": {
           "description": "",
           "signature": "(workspace_path: str = '.', tool: str = 'codex', predecessor_session_id: str | None = None, native_tool_session_id: str | None = None, mailbox_binding_file: str | None = None, mailbox_notification_mode: str | None = None)"
+        },
+        "wait_decision": {
+          "description": "Durably wait for a Decision Record in SQLite and resume once answered or expired.",
+          "signature": "(code: str, timeout_seconds: float = 15.0)"
         },
         "wait_for_request": {
           "description": "Block until a peer-help request is routed to this session /\nworkspace, then claim it. Returns the request dict, or ``None`` on\ntimeout.",
@@ -61412,6 +61471,7 @@
         "search_repo",
         "set_handoff",
         "start_session",
+        "wait_decision",
         "wait_for_request",
         "wait_help_request",
         "work_assignment_accept",
@@ -61446,7 +61506,16 @@
         "/v1/approvals/{code}/resolve",
         "/v1/approvals/{code}/route",
         "/v1/asks",
+        "/v1/asks",
+        "/v1/asks/{code}",
         "/v1/asks/{code}/answer",
+        "/v1/asks/{code}/receipt",
+        "/v1/credentials/integrations",
+        "/v1/credentials/integrations",
+        "/v1/credentials/integrations/{credential_id}/revoke",
+        "/v1/decision-policies",
+        "/v1/decision-policies",
+        "/v1/decision-policies/{policy_id}",
         "/v1/events",
         "/v1/handoffs",
         "/v1/operator/audit",

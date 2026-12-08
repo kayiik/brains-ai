@@ -524,6 +524,11 @@ class ApprovalRequest(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     decision_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    options_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reuse_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    policy_rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class ApprovalRouting(Base):
@@ -561,6 +566,38 @@ class ApprovalDecision(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    receipt_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class DecisionPolicy(Base):
+    """Per-tool policy-before-prompt rule (auto_approve, deny, or escalate)."""
+
+    __tablename__ = "decision_policies"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('auto_approve', 'deny', 'escalate')",
+            name="ck_decision_policies_decision",
+        ),
+        Index("ix_decision_policies_org_tool", "org_id", "tool_name"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"))
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"), nullable=True)
+    tool_name: Mapped[str] = mapped_column(String(128))
+    action_pattern: Mapped[str] = mapped_column(String(256), default="*")
+    decision: Mapped[str] = mapped_column(String(24))
+    reason: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by_operator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("operators.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
 
 
 class Handoff(Base):
@@ -2032,6 +2069,8 @@ class ApiCredential(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    session_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class Persona(Base):

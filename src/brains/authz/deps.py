@@ -161,7 +161,7 @@ def require_operator_principal(
     authorization: str | None = Header(default=None),
     x_api_key_header: str | None = Header(default=None, alias="x-api-key"),
 ) -> Principal:
-    """Console gate that refuses Runtime-narrow credentials."""
+    """Console gate that refuses Runtime-narrow and scoped integration credentials."""
     principal = resolve_request_principal(
         request,
         authorization=authorization,
@@ -170,6 +170,26 @@ def require_operator_principal(
     )
     policy.require_operator(principal, operation="this operator API")
     return principal
+
+
+def require_scoped_principal(scope: str):
+    """Dependency factory accepting a scoped integration credential (with ``scope``) or operator."""
+
+    def _dep(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_api_key_header: str | None = Header(default=None, alias="x-api-key"),
+    ) -> Principal:
+        principal = resolve_request_principal(
+            request,
+            authorization=authorization,
+            x_api_key_header=x_api_key_header,
+            allow_cookie=True,
+        )
+        policy.require_scope_access(principal, scope, operation=scope)
+        return principal
+
+    return _dep
 
 
 class PrincipalContextMiddleware:
@@ -208,5 +228,6 @@ __all__ = [
     "require_console_principal",
     "require_operator_principal",
     "require_principal",
+    "require_scoped_principal",
     "resolve_request_principal",
 ]
