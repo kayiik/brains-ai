@@ -76,9 +76,7 @@ def test_main_syncs_once_before_running_gates(monkeypatch) -> None:
 
 def test_package_ci_builds_fresh_artifacts_before_core_surface() -> None:
     workflow = (_PATH.parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    package_job = workflow.split("  package:\n", 1)[1].split("\n  native-installation-probe:\n", 1)[
-        0
-    ]
+    package_job = workflow.split("  package:\n", 1)[1].split("\n  privacy:\n", 1)[0]
 
     setup = package_job.index("actions/setup-node@")
     pinned = package_job.index('node-version: "22"')
@@ -87,6 +85,39 @@ def test_package_ci_builds_fresh_artifacts_before_core_surface() -> None:
     checker = package_job.index("python scripts/check_core_surface.py --dist dist")
     distribution = package_job.index("python scripts/check_distribution.py")
     assert setup < pinned < install < build < checker < distribution
+
+
+def test_ci_is_tiered_and_proves_nonzero_tests() -> None:
+    ci = (_PATH.parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    nightly = (_PATH.parents[1] / ".github/workflows/native-matrix.yml").read_text(encoding="utf-8")
+    assert "scripts/check_junit_nonzero.py" in ci
+    assert "native-installation-probe:" not in ci
+    assert "native-installation-probe:" in nightly
+    assert "schedule:" in nightly
+
+
+def test_junit_nonzero_checker_enforces_executed_tests(tmp_path: Path) -> None:
+    import scripts.check_junit_nonzero as junit_check
+
+    ok = tmp_path / "ok.xml"
+    ok.write_text('<testsuite tests="4" skipped="1" failures="0" errors="0"/>', encoding="utf-8")
+    assert junit_check.main([str(ok)]) == 0
+
+    zero = tmp_path / "zero.xml"
+    zero.write_text('<testsuite tests="0" skipped="0" failures="0" errors="0"/>', encoding="utf-8")
+    assert junit_check.main([str(zero)]) == 1
+
+    all_skipped = tmp_path / "skipped.xml"
+    all_skipped.write_text(
+        '<testsuite tests="3" skipped="3" failures="0" errors="0"/>', encoding="utf-8"
+    )
+    assert junit_check.main([str(all_skipped)]) == 1
+
+    failed = tmp_path / "failed.xml"
+    failed.write_text(
+        '<testsuite tests="2" skipped="0" failures="1" errors="0"/>', encoding="utf-8"
+    )
+    assert junit_check.main([str(failed)]) == 1
 
 
 def test_ci_invokes_repo_tests_as_python_module() -> None:

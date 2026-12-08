@@ -360,40 +360,6 @@ def config_summary(principal: Principal = Depends(require_operator_principal)) -
         },
         "bridges": [],
     }
-    bridge_rows = []
-    for bridge_name in ("whatsapp", "whatsapp_web", "telegram", "slack"):
-        module = __import__(
-            f"brains.bridges.{bridge_name}",
-            fromlist=["status"],
-        )
-        configured = bool(module.status(settings).configured)
-        bridge_rows.append(
-            {
-                "name": bridge_name,
-                "configured": configured,
-                "status": "configured" if configured else "unconfigured",
-            }
-        )
-    from brains.storage.db import SessionLocal
-    from brains.storage.models import IntegrationDelivery
-
-    with SessionLocal() as session:
-        delivery_states: dict[str, str] = {}
-        rows = (
-            session.query(IntegrationDelivery.channel, IntegrationDelivery.status)
-            .filter(
-                IntegrationDelivery.direction == "outbound",
-            )
-            .order_by(IntegrationDelivery.updated_at.desc())
-            .all()
-        )
-        for channel, status in rows:
-            delivery_states.setdefault(channel, status)
-    for bridge in bridge_rows:
-        bridge_name = str(bridge["name"])
-        if bridge["configured"] and delivery_states.get(bridge_name) == "failed":
-            bridge["status"] = "degraded"
-    integrations["bridges"] = bridge_rows
     return {
         "providers": providers,
         "gateway": gateway,

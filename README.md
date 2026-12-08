@@ -63,11 +63,9 @@ Current-main documentation covers 89 MCP tools. This branch also provides ten pr
 operator HTTP endpoints for local assignment and peer-deliberation controls in the
 existing Workspace Work tab. Human writes use browser-cookie authentication; agents
 accept work and submit evidence through CLI/MCP. See the [operator work guide](docs/GUIDE.md#operator-work-in-the-browser).
-This is an unreleased local foundation for part of [#42](https://github.com/kayiik/brains-ai/issues/42),
-not completion of cross-process events/replay or transport comparison. Remote runners
-in [#36](https://github.com/kayiik/brains-ai/issues/36) and specialist workers in
-[#38](https://github.com/kayiik/brains-ai/issues/38) remain deferred to
-[#37](https://github.com/kayiik/brains-ai/issues/37) planning. The website reflects the
+Hosted box, machine daemon, scoped APIs, and visible decision flows are tracked under
+[#7](https://github.com/kayiik/brains-ai/issues/7) (issues [#1](https://github.com/kayiik/brains-ai/issues/1)
+through [#4](https://github.com/kayiik/brains-ai/issues/4)). The website reflects the
 committed public site and shows no published stable release until one exists.
 
 Model routing, semantic retrieval, and chat bridges are not supported today. The

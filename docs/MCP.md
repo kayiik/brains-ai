@@ -13,7 +13,7 @@ The unreleased operator work foundation adds ten protected native HTTP endpoints
 controls in the existing Workspace Work tab, without adding MCP tools or changing these
 agent signatures. Human authoring is distinct from Session acceptance and reporting;
 see the [operator HTTP family](GUIDE.md#operator-work-http-family). Cross-process
-events and replay recovery operate over WebSocket and SSE with scope containment ([#42](https://github.com/kayiik/brains-ai/issues/42)).
+events and replay recovery operate over WebSocket and SSE with scope containment.
 
 ## Connecting
 
@@ -315,9 +315,9 @@ is provided. See [Guide](GUIDE.md#operator-work-http-family) for paths and bodie
 These seven core/lean tools use the `brains_` prefix. CLI/MCP expose local protocol state;
 the separate operator HTTP/browser surface adds human creation, observation, cancellation
 and phase advancement. Neither provides worker launch or a readiness guarantee. This is
-partial local scope for [#38](https://github.com/kayiik/brains-ai/issues/38), not delivery
-of worker panels or multi-day checkout management. Assignment state remains the separate
-local foundation of [#36](https://github.com/kayiik/brains-ai/issues/36).
+local peer-deliberation state, not delivery
+of worker panels or multi-day checkout management. Assignment state remains a separate
+local foundation.
 
 | Core tool name | Required arguments | Purpose / optional arguments |
 |---|---|---|

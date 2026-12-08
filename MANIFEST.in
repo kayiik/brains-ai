@@ -1,2 +1,4 @@
 include scripts/sync_release_site.py
 prune site
+prune tests
+prune services
