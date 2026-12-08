@@ -33,22 +33,8 @@ _APPROVE_VERBS = {"approve", "approved", "yes", "ok"}
 
 
 def _active_bridge_senders() -> list[Callable[..., object]]:
-    """Return outbound ``send(text, ...)`` callables for configured bridges.
-
-    A bridge that is not configured is not an attempted delivery.
-    """
-    senders: list[Callable[..., object]] = []
-    from brains.config import settings
-
-    for name in ("whatsapp", "whatsapp_web", "telegram", "slack"):
-        try:
-            module = __import__(f"brains.bridges.{name}", fromlist=["status", "send"])
-            st = module.status(settings)
-            if getattr(st, "configured", False):
-                senders.append(module.send)
-        except Exception:
-            continue
-    return senders
+    """Chat bridges are withdrawn; never activate outbound bridge senders."""
+    return []
 
 
 def notify_pending_approval(code: str, action_type: str, summary: str, cwd: str) -> int:

@@ -40,7 +40,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, cast
 
 from brains.config import _canonical_default_db_url, brains_state_dir
@@ -219,12 +219,15 @@ def _opencode_runtime_inputs() -> tuple[Path, Path]:
     return interpreter, brains_state_dir().resolve()
 
 
-def _render_opencode_plugin(ctx: WireContext, *, interpreter: Path, state_dir: Path) -> str:
+def _render_opencode_plugin(ctx: WireContext, *, interpreter: PurePath, state_dir: PurePath) -> str:
     """Render the plugin from explicit, already-resolved runtime inputs."""
 
     if not ctx.db_url.startswith("sqlite:///"):
         raise ValueError("OpenCode lifecycle requires the supported SQLite store")
-    database_path = Path(ctx.db_url.removeprefix("sqlite:///"))
+    raw_db_path = ctx.db_url.removeprefix("sqlite:///")
+    database_path: PurePath = (
+        PurePosixPath(raw_db_path) if raw_db_path.startswith("/") else Path(raw_db_path)
+    )
     if (
         not interpreter.is_absolute()
         or not state_dir.is_absolute()
@@ -1349,8 +1352,8 @@ def _opencode_plugin_plan(
     ctx: WireContext,
     *,
     verified_version: str,
-    interpreter: Path,
-    state_dir: Path,
+    interpreter: PurePath,
+    state_dir: PurePath,
 ) -> dict[str, str | Path]:
     """Render the owned plugin artifacts after an exact-version preflight."""
 

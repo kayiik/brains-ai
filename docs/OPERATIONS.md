@@ -587,12 +587,11 @@ for creation and settlement examples.
 
 ### Existing-peer proposal inspection and recovery
 
-The seven peer-coordination tools expose local state for part of
-[#38](https://github.com/kayiik/brains-ai/issues/38). They do not provide worker panels,
-multi-day checkout management or proposal-specific readiness coverage. Human creation,
-inspection, cancellation and phase controls are available through Workspace Work and
-the operator HTTP family. Assignment state remains the separate local foundation of
-[#36](https://github.com/kayiik/brains-ai/issues/36).
+The seven peer-coordination tools expose local peer-deliberation state.
+They do not provide worker panels, multi-day checkout management or proposal-specific
+readiness coverage. Human creation, inspection, cancellation and phase controls are
+available through Workspace Work and the operator HTTP family. Assignment state remains
+a separate local foundation.
 
 Inspect through a live owned member Session in the proposal's Workspace:
 
@@ -660,9 +659,9 @@ action; it does not automatically retry or accept changed scope. Creation recove
 the same key only for an unchanged open form. Existing send controls record local delivery;
 neither a send nor a work-state event proves agent wakeup, acceptance or execution.
 
-This local operator foundation is documented under [#42](https://github.com/kayiik/brains-ai/issues/42).
-The ten HTTP endpoints do not include agent accept/submit, assignment execution retry or proposal
-replacement. See [Guide](GUIDE.md#operator-work-http-family) for the compact route table.
+This local operator foundation provides ten protected HTTP endpoints without agent
+accept/submit, assignment execution retry or proposal replacement. See
+[Guide](GUIDE.md#operator-work-http-family) for the compact route table.
 
 ### Realtime delivery contract and transport comparison
 

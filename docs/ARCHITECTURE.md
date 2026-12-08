@@ -282,8 +282,9 @@ Seven CLI/MCP operations expose this foundation within the 89-tool current-main 
 The operator adapter adds HTTP create/get/list/cancel and browser components within
 Workspace Work; agent accept/settle and execution retry remain CLI/MCP-only.
 The SPA route inventory is unchanged. [MCP](MCP.md#local-work-assignments) defines the
-public fields. Remote runners and specialist execution remain planned; this local
-foundation does not complete [#36](https://github.com/kayiik/brains-ai/issues/36).
+public fields. Remote runners and one-step launch are tracked under
+[#1](https://github.com/kayiik/brains-ai/issues/1) and
+[#4](https://github.com/kayiik/brains-ai/issues/4).
 
 ### Existing-peer proposal state
 
@@ -349,14 +350,12 @@ or expiry settlement. Requester may cancel after expiry, but acceptance, advance
 submission and replacement are refused. Cancellation changes protocol state only: it
 neither cancels a work assignment nor stops a process nor sends/cancels mail.
 
-Seven core/lean MCP tools and matching CLI commands expose this local part of
-[#38](https://github.com/kayiik/brains-ai/issues/38). With the separate `mailbox_wait`
-addition, current-main MCP has 89 tools.
+Seven core/lean MCP tools and matching CLI commands expose local peer-deliberation state.
+With the separate `mailbox_wait` addition, current-main MCP has 89 tools.
 The operator HTTP adapter and Workspace Work components provide human creation,
 observation, cancellation and phase advancement, with no agent accept/submit endpoints
 or proposal-specific readiness promise. Worker panels, multi-day execution and checkout management remain
-outside this implementation. The local assignment foundation of
-[#36](https://github.com/kayiik/brains-ai/issues/36) remains separate. See
+outside this implementation. Local work assignment state remains separate. See
 [MCP](MCP.md#existing-peer-coordination) for exact schemas, returned helper fields and
 retry behavior, and [Operations](OPERATIONS.md#existing-peer-proposal-inspection-and-recovery)
 for inspection and recovery.
@@ -428,10 +427,9 @@ An unchanged open creation form reuses its idempotency key after a lost response
 starts a new request. No assignment execution-retry or proposal-replacement endpoint is
 added. Existing send controls still record local delivery, not agent execution.
 
-Cross-process events and replay recovery ([#42](https://github.com/kayiik/brains-ai/issues/42))
-distinguish storage persistence, live fan-out, client receipt, and replay recovery over
-WebSocket and SSE with scope containment. MCP stays at 89 tools; the pinned 1.5 website
-retains 74. No new SPA route is introduced.
+Cross-process events and replay recovery distinguish storage persistence, live fan-out,
+client receipt, and replay recovery over WebSocket and SSE with scope containment.
+MCP stays at 89 tools; no new SPA route is introduced.
 
 ### Knowledge and reference evidence
 
