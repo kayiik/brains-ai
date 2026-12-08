@@ -50,12 +50,18 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(HTTPException)
     async def handle_http_exception(_: Request, exc: HTTPException) -> JSONResponse:
+        if isinstance(exc.detail, dict) and "code" in exc.detail and "message" in exc.detail:
+            message = str(exc.detail["message"])
+            code = str(exc.detail["code"])
+        else:
+            message = str(exc.detail)
+            code = str(exc.status_code)
         return JSONResponse(
             status_code=exc.status_code,
             content=_error_payload(
-                str(exc.detail),
+                message,
                 _http_exception_type(exc.status_code),
-                str(exc.status_code),
+                code,
             ),
             headers=exc.headers,
         )

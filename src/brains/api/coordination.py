@@ -38,10 +38,23 @@ from pydantic import BaseModel, Field
 
 from brains.api.pagination import paginate
 from brains.api.realtime_publish import publish_inbox, publish_session
+from brains.authz import credentials as creds_ctl
 from brains.authz import policy
-from brains.authz.deps import require_console_principal, require_operator_principal
-from brains.authz.principal import CAP_ORG_READ, CAP_ORG_WRITE, Principal
+from brains.authz.deps import (
+    require_console_principal,
+    require_operator_principal,
+    require_scoped_principal,
+)
+from brains.authz.principal import (
+    CAP_ORG_ADMIN,
+    CAP_ORG_READ,
+    CAP_ORG_WRITE,
+    SCOPE_ASKS_ANSWER,
+    SCOPE_ASKS_READ,
+    Principal,
+)
 from brains.control import assignments as assignments_ctl
+from brains.control import decision_policy as decision_policy_ctl
 from brains.control import decisions as decisions_ctl
 from brains.control import session_commands as commands_ctl
 from brains.control import sessions as sessions_ctl
@@ -62,6 +75,44 @@ class ResolveBody(BaseModel):
     reasoning: str | None = None
     status: str | None = None
     session_id: str | None = None
+    payload_sha256: str | None = None
+
+
+class DecisionOptionBody(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=256)
+    effect: str = Field(default="custom")
+    description: str | None = None
+
+
+class CreateAskBody(BaseModel):
+    workspace_path: str = Field(min_length=1, max_length=1024)
+    title: str = Field(min_length=1, max_length=256)
+    body: str = ""
+    proposed_answer: str | None = None
+    session_id: str | None = None
+    options: list[DecisionOptionBody] | None = None
+    payload: dict[str, Any] | None = None
+    ttl_seconds: int | None = Field(default=None, ge=1)
+    reuse_prior: bool = False
+    tool_name: str | None = None
+    action_summary: str | None = None
+
+
+class DecisionPolicyBody(BaseModel):
+    org_id: int
+    workspace_id: int | None = None
+    tool_name: str = Field(min_length=1, max_length=128)
+    action_pattern: str = Field(default="*", max_length=256)
+    decision: str
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class MintIntegrationCredentialBody(BaseModel):
+    org_id: int
+    scopes: list[str] = Field(min_length=1)
+    label: str = Field(min_length=1, max_length=128)
+    ttl_seconds: int = Field(default=60 * 60 * 24 * 90, ge=0)
 
 
 class ApprovalRouteBody(BaseModel):
@@ -84,6 +135,7 @@ class AnswerBody(BaseModel):
     answer: str
     reasoning: str | None = None
     session_id: str | None = None
+    payload_sha256: str | None = None
 
 
 class SecureSettingBody(BaseModel):
@@ -117,17 +169,23 @@ def _resolve_to_status(body: ResolveBody) -> tuple[str, str, str]:
     return chosen, body.reasoning or "", status
 
 
-def _authorized_approval(principal: Principal, code: str, capability: str) -> None:
-    """Authorize the principal against the Org *and* Workspace of an approval.
-
-    Workspace visibility is part of the check, not only Org membership: a
-    ``private`` Workspace is filtered out of ``/v1/approvals``, so answering
-    for one of its approvals here would make the detail surface disclose what
-    the listing hides.
-    """
+def _authorized_approval(
+    principal: Principal, code: str, capability: str, *, scope: str | None = None
+) -> None:
+    """Authorize the principal against the Org *and* Workspace of an approval."""
     workspace_id = policy.approval_workspace_id(code)
     if workspace_id is None:
         raise policy.not_found("approval", code)
+    if scope is not None and (principal.is_integration or principal.is_agent_session):
+        policy.require_workspace_scope(
+            principal,
+            scope=scope,
+            operator_capability=capability,
+            workspace_id=workspace_id,
+            entity="approval",
+            ref=code,
+        )
+        return
     policy.require_workspace_capability(
         principal, capability, workspace_id, entity="approval", ref=code
     )
@@ -140,8 +198,11 @@ def _resolve_approval(
     reasoning: str,
     status: str,
     resolving_session_id: str | None,
+    *,
+    expected_payload_sha256: str | None = None,
+    scope: str | None = None,
 ) -> dict:
-    _authorized_approval(principal, code, CAP_ORG_WRITE)
+    _authorized_approval(principal, code, CAP_ORG_WRITE, scope=scope)
     try:
         return decisions_ctl.resolve_decision(
             code,
@@ -150,15 +211,26 @@ def _resolve_approval(
             status=status,
             principal=principal,
             resolving_session_id=resolving_session_id,
+            expected_payload_sha256=expected_payload_sha256,
         )
     except decisions_ctl.ApprovalAuthorizationError as exc:
         raise policy.forbidden(str(exc)) from exc
+    except decisions_ctl.StaleDecisionError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "STALE_DECISION", "message": str(exc)}
+        ) from exc
+    except decisions_ctl.ApprovalConflictError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "APPROVAL_CONFLICT", "message": str(exc)}
+        ) from exc
     except ValueError as exc:
         msg = str(exc)
         if "unknown decision" in msg:
             raise policy.not_found("approval", code) from exc
         if "not open" in msg:
-            raise HTTPException(status_code=409, detail=msg) from exc
+            raise HTTPException(
+                status_code=409, detail={"code": "APPROVAL_CONFLICT", "message": msg}
+            ) from exc
         raise _bad_request(exc) from exc
 
 
@@ -195,23 +267,205 @@ def _scope_sessions(principal: Principal, rows: list[dict]) -> list[dict]:
 def list_asks(
     limit: int | None = None,
     cursor: str | None = None,
-    principal: Principal = Depends(require_operator_principal),
+    principal: Principal = Depends(require_scoped_principal(SCOPE_ASKS_READ)),
 ) -> dict:
     rows = decisions_ctl.list_open_decisions()
+    if principal.is_integration or principal.is_agent_session:
+        from brains.storage.db import SessionLocal
+        from brains.storage.models import Workspace
+
+        with SessionLocal() as session:
+            org_ws_ids = {
+                ws_id
+                for (ws_id,) in session.query(Workspace.id)
+                .filter(Workspace.org_id == principal.scoped_org_id)
+                .all()
+            }
+        rows = [r for r in rows if r.get("workspace_id") in org_ws_ids]
+    else:
+        visible_ws = policy.visible_workspace_ids(principal)
+        if visible_ws is not None:
+            rows = [r for r in rows if r.get("workspace_id") in visible_ws]
     return paginate(rows, limit=limit, cursor=cursor)
+
+
+@router.post("/asks")
+def create_ask(
+    body: CreateAskBody,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    try:
+        return decisions_ctl.file_decision_request(
+            body.workspace_path,
+            title=body.title,
+            body=body.body,
+            proposed_answer=body.proposed_answer,
+            session_id=body.session_id,
+            options=[opt.model_dump() for opt in body.options] if body.options else None,
+            payload=body.payload,
+            ttl_seconds=body.ttl_seconds,
+            reuse_prior=body.reuse_prior,
+            tool_name=body.tool_name,
+            action_summary=body.action_summary,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.get("/asks/{code}")
+def get_ask(
+    code: str,
+    principal: Principal = Depends(require_scoped_principal(SCOPE_ASKS_READ)),
+) -> dict:
+    _authorized_approval(principal, code, CAP_ORG_READ, scope=SCOPE_ASKS_READ)
+    row = decisions_ctl.get_decision(code)
+    if row is None:
+        raise policy.not_found("approval", code)
+    return row
 
 
 @router.post("/asks/{code}/answer")
 def answer_ask(
     code: str,
     body: AnswerBody,
-    principal: Principal = Depends(require_operator_principal),
+    principal: Principal = Depends(require_scoped_principal(SCOPE_ASKS_ANSWER)),
 ) -> dict:
     result = _resolve_approval(
-        principal, code, body.answer, body.reasoning or "", "resolved", body.session_id
+        principal,
+        code,
+        body.answer,
+        body.reasoning or "",
+        "resolved",
+        body.session_id,
+        expected_payload_sha256=body.payload_sha256,
+        scope=SCOPE_ASKS_ANSWER,
     )
     publish_inbox(None, "ask_human.answered", result)
     return result
+
+
+@router.get("/asks/{code}/receipt")
+def verify_ask_receipt(
+    code: str,
+    principal: Principal = Depends(require_scoped_principal(SCOPE_ASKS_READ)),
+) -> dict:
+    _authorized_approval(principal, code, CAP_ORG_READ, scope=SCOPE_ASKS_READ)
+    try:
+        return decisions_ctl.verify_decision_receipt(code)
+    except ValueError as exc:
+        raise policy.not_found("approval", code) from exc
+
+
+@router.get("/decision-policies")
+def list_decision_policies(
+    org_id: int | None = None,
+    workspace_id: int | None = None,
+    tool_name: str | None = None,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    if org_id is not None:
+        policy.require_capability(principal, CAP_ORG_READ, org_id, entity="org", ref=org_id)
+    rows = decision_policy_ctl.list_policies(
+        org_id=org_id, workspace_id=workspace_id, tool_name=tool_name
+    )
+    visible_orgs = principal.visible_org_ids()
+    if visible_orgs is not None:
+        rows = [r for r in rows if r["org_id"] in visible_orgs]
+    return {"policies": rows}
+
+
+@router.post("/decision-policies")
+def create_decision_policy(
+    body: DecisionPolicyBody,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    policy.require_capability(principal, CAP_ORG_ADMIN, body.org_id, entity="org", ref=body.org_id)
+    try:
+        return decision_policy_ctl.create_policy(
+            org_id=body.org_id,
+            workspace_id=body.workspace_id,
+            tool_name=body.tool_name,
+            action_pattern=body.action_pattern,
+            decision=body.decision,
+            reason=body.reason,
+            principal=principal,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.delete("/decision-policies/{policy_id}")
+def delete_decision_policy(
+    policy_id: int,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    existing = next(
+        (r for r in decision_policy_ctl.list_policies() if r["id"] == policy_id), None
+    )
+    if existing is None:
+        raise policy.not_found("decision_policy", policy_id)
+    policy.require_capability(
+        principal, CAP_ORG_ADMIN, existing["org_id"], entity="decision_policy", ref=policy_id
+    )
+    deleted = decision_policy_ctl.delete_policy(policy_id, principal=principal)
+    return {"deleted": deleted, "id": policy_id}
+
+
+@router.post("/credentials/integrations")
+def mint_integration_key(
+    body: MintIntegrationCredentialBody,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    policy.require_capability(principal, CAP_ORG_ADMIN, body.org_id, entity="org", ref=body.org_id)
+    try:
+        record, raw_secret = creds_ctl.mint_integration_credential(
+            org_id=body.org_id,
+            scopes=body.scopes,
+            label=body.label,
+            created_by_operator_id=principal.operator_id,
+            ttl_seconds=body.ttl_seconds,
+        )
+    except creds_ctl.CredentialError as exc:
+        raise _bad_request(exc) from exc
+    return {"credential": record, "secret": raw_secret}
+
+
+@router.get("/credentials/integrations")
+def list_integration_keys(
+    org_id: int | None = None,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    if org_id is not None:
+        policy.require_capability(principal, CAP_ORG_ADMIN, org_id, entity="org", ref=org_id)
+    rows = [
+        r
+        for r in creds_ctl.list_credentials(kind=creds_ctl.KIND_INTEGRATION)
+        if org_id is None or r["org_id"] == org_id
+    ]
+    visible_orgs = principal.visible_org_ids()
+    if visible_orgs is not None:
+        rows = [r for r in rows if r["org_id"] in visible_orgs]
+    return {"credentials": rows}
+
+
+@router.post("/credentials/integrations/{credential_id}/revoke")
+def revoke_integration_key(
+    credential_id: str,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    rows = [
+        r
+        for r in creds_ctl.list_credentials(kind=creds_ctl.KIND_INTEGRATION)
+        if r["credential_id"] == credential_id
+    ]
+    if not rows:
+        raise policy.not_found("credential", credential_id)
+    target = rows[0]
+    policy.require_capability(
+        principal, CAP_ORG_ADMIN, target["org_id"], entity="credential", ref=credential_id
+    )
+    revoked = creds_ctl.revoke_credential(credential_id)
+    return {"credential_id": credential_id, "revoked": bool(revoked)}
 
 
 # --------------------------------------------------------------------------- #
@@ -865,7 +1119,15 @@ def resolve_approval(
     principal: Principal = Depends(require_operator_principal),
 ) -> dict:
     chosen, reasoning, status = _resolve_to_status(body)
-    result = _resolve_approval(principal, code, chosen, reasoning, status, body.session_id)
+    result = _resolve_approval(
+        principal,
+        code,
+        chosen,
+        reasoning,
+        status,
+        body.session_id,
+        expected_payload_sha256=body.payload_sha256,
+    )
     publish_inbox(None, "approval.resolved", result)
     return result
 
