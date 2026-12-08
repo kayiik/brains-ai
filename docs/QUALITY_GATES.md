@@ -17,10 +17,13 @@ repository gate owns generated core-surface validation with a fresh distribution
 
 CI is tiered into a fast blocking pull-request gate (`.github/workflows/ci.yml`, which
 verifies non-zero test execution via `scripts/check_junit_nonzero.py`) and a nightly,
-`main`, and release-tag native matrix (`.github/workflows/native-matrix.yml`). Release
-tags additionally pass `scripts/check_release_version.py` and the independent non-author
-verdict check `scripts/check_release_verdict.py`. Live single-container Compose
-verification runs via `scripts/verify_decision_journey_compose.py`.
+`main`, and release-tag native matrix (`.github/workflows/native-matrix.yml`). A release
+tag requires a successful aggregate `quality gate` run for the exact tagged commit plus
+`scripts/check_release_version.py`. `scripts/check_release_verdict.py` (independent
+non-author verdict) and the `native release gate` check are available but deliberately
+not wired into `release.yml` while the repository has a single maintainer. Live
+single-container Compose verification runs via
+`scripts/verify_decision_journey_compose.py`.
 
 ## Full repository gate
 

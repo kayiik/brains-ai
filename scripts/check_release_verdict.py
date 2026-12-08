@@ -1,4 +1,9 @@
-"""Gate a release tag on an independent non-author verdict file (M5 / #19)."""
+"""Gate a release tag on an independent non-author verdict file (M5 / #19).
+
+Manual check only: ``release.yml`` does not invoke this while the repository has a
+single maintainer. Run ``python scripts/check_release_verdict.py <tag>`` to validate a
+verdict file when a second author exists.
+"""
 
 from __future__ import annotations
 
