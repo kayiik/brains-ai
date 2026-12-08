@@ -3,11 +3,30 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_VERDICTS = frozenset({"ships", "ships-with-caveats"})
+PLACEHOLDER_REVIEWERS = frozenset(
+    {
+        "assistant",
+        "bot",
+        "copilot",
+        "n/a",
+        "none",
+        "pending",
+        "placeholder",
+        "release-gate-reviewer",
+        "reviewer",
+        "self",
+        "tbd",
+        "todo",
+        "unknown",
+    }
+)
+SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 def _parse_frontmatter(text: str) -> dict[str, str]:
@@ -19,7 +38,23 @@ def _parse_frontmatter(text: str) -> dict[str, str]:
     return fields
 
 
-def validate_verdict(tag: str, *, root: Path = ROOT) -> list[str]:
+def _commit_identities(root: Path, rev: str) -> set[str]:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "log", "-1", "--format=%an%n%ae%n%cn%n%ce", rev],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except OSError:
+        return set()
+    if proc.returncode != 0:
+        return set()
+    return {line.strip().lower() for line in proc.stdout.splitlines() if line.strip()}
+
+
+def validate_verdict(tag: str, *, root: Path = ROOT, check_git_author: bool = True) -> list[str]:
     clean_tag = tag.strip()
     if not clean_tag.startswith("v"):
         clean_tag = f"v{clean_tag}"
@@ -41,10 +76,33 @@ def validate_verdict(tag: str, *, root: Path = ROOT) -> list[str]:
     reviewer = (fields.get("independent_reviewer") or "").strip().lower()
     if not reviewer:
         errors.append("independent_reviewer must be non-empty")
+    elif reviewer in PLACEHOLDER_REVIEWERS:
+        errors.append(
+            f"independent_reviewer ({reviewer!r}) is a placeholder; a real non-author reviewer handle is required"
+        )
     elif author and reviewer == author:
         errors.append(
             f"independent_reviewer ({reviewer!r}) must not equal release_author ({author!r})"
         )
+
+    reviewed_commit = (fields.get("reviewed_commit") or "").strip().lower()
+    if not SHA40_RE.match(reviewed_commit):
+        errors.append(
+            f"reviewed_commit must be a 40-character git commit SHA, got {reviewed_commit!r}"
+        )
+
+    review_ref = (fields.get("review_reference") or "").strip()
+    if not review_ref.startswith("https://"):
+        errors.append(f"review_reference must be an https:// review URL, got {review_ref!r}")
+
+    if check_git_author and reviewer and reviewer not in PLACEHOLDER_REVIEWERS:
+        identities = _commit_identities(root, "HEAD")
+        if SHA40_RE.match(reviewed_commit):
+            identities |= _commit_identities(root, reviewed_commit)
+        if reviewer in identities:
+            errors.append(
+                f"independent_reviewer ({reviewer!r}) matches git commit author/committer identity"
+            )
 
     return errors
 

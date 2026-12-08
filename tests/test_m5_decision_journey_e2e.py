@@ -293,25 +293,73 @@ def test_full_multi_process_decision_journey_with_hard_restart(tmp_path: Path):
 
 
 def test_v200a1_version_verdict_release_notes_and_registry_manifests(tmp_path: Path):
-    """M5 acceptance: clean install resolves 2.0.0a1, verdict gates tag, registries & notes ready."""
+    """M5 acceptance: clean install resolves 2.0.0a1, verdict gates tag fail-closed, registries & demo ready."""
+    from scripts.run_pytest_shard import discover_test_files, partition_files
+
     assert brains.__version__ == "2.0.0a1"
 
-    # Independent non-author verdict passes for v2.0.0a1.
-    assert validate_verdict("v2.0.0a1", root=ROOT) == []
+    # Un-signed pre-tag verdict MUST fail closed until an independent non-author signs off.
+    pending_errs = validate_verdict("v2.0.0a1", root=ROOT)
+    assert pending_errs, "pending verdict must fail closed before independent sign-off"
 
-    # Negative control: self-authored verdict is rejected by check_release_verdict.
+    # Negative control: placeholder reviewer and self-authored verdict are rejected.
     bad_root = tmp_path / "bad_repo"
     (bad_root / "docs" / "releases").mkdir(parents=True)
     (bad_root / "docs" / "releases" / "v2.0.0a1-verdict.md").write_text(
-        "- release_tag: v2.0.0a1\n- release_author: alice\n- independent_reviewer: alice\n- verdict: ships\n",
+        "- release_tag: v2.0.0a1\n"
+        "- release_author: alice\n"
+        "- independent_reviewer: release-gate-reviewer\n"
+        "- reviewed_commit: " + ("a" * 40) + "\n"
+        "- review_reference: https://github.com/kayiik/brains-ai/pull/20\n"
+        "- verdict: ships\n",
         encoding="utf-8",
     )
-    errs = validate_verdict("v2.0.0a1", root=bad_root)
-    assert any("must not equal release_author" in e for e in errs)
+    placeholder_errs = validate_verdict("v2.0.0a1", root=bad_root, check_git_author=False)
+    assert any("placeholder" in e for e in placeholder_errs)
 
-    # Curated release notes include upgrade path from legacy 0.0.1.
+    (bad_root / "docs" / "releases" / "v2.0.0a1-verdict.md").write_text(
+        "- release_tag: v2.0.0a1\n"
+        "- release_author: alice\n"
+        "- independent_reviewer: alice\n"
+        "- reviewed_commit: " + ("a" * 40) + "\n"
+        "- review_reference: https://github.com/kayiik/brains-ai/pull/20\n"
+        "- verdict: ships\n",
+        encoding="utf-8",
+    )
+    self_errs = validate_verdict("v2.0.0a1", root=bad_root, check_git_author=False)
+    assert any("must not equal release_author" in e for e in self_errs)
+
+    # Positive control: genuine non-author verdict passes.
+    (bad_root / "docs" / "releases" / "v2.0.0a1-verdict.md").write_text(
+        "- release_tag: v2.0.0a1\n"
+        "- release_author: alice\n"
+        "- independent_reviewer: bob\n"
+        "- reviewed_commit: " + ("b" * 40) + "\n"
+        "- review_reference: https://github.com/kayiik/brains-ai/pull/20#pullrequestreview-1\n"
+        "- verdict: ships-with-caveats\n",
+        encoding="utf-8",
+    )
+    assert validate_verdict("v2.0.0a1", root=bad_root, check_git_author=False) == []
+
+    # Curated release notes include upgrade path from legacy 0.0.1, and recorded demo exists.
     notes = (ROOT / "docs" / "releases" / "v2.0.0a1.md").read_text(encoding="utf-8")
     assert "0.0.1" in notes and "2.0.0a1" in notes and "db backup" in notes
+
+    demo_asset = (ROOT / "docs" / "releases" / "v2.0.0a1-demo.txt").read_text(encoding="utf-8")
+    assert "Brains AI 2.0.0a1" in demo_asset
+    assert "valid=True audit_verified=True" in demo_asset
+
+    # release.yml enforces BOTH quality gate and native release gate, uses curated notes & attaches demo.
+    release_wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert '"quality gate" "native release gate"' in release_wf
+    assert '--notes-file "docs/releases/${TAG}.md"' in release_wf
+    assert "docs/releases/${TAG}-demo." in release_wf
+
+    # Pytest sharding partitions 100% of test files disjointly across 4 shards.
+    all_files = discover_test_files()
+    shards = [partition_files(all_files, shard_index=i, shard_total=4) for i in range(1, 5)]
+    assert all(len(s) > 0 for s in shards)
+    assert sorted(p for s in shards for p in s) == sorted(all_files)
 
     # MCP & ACP registry manifests point to brains-ai 2.0.0a1.
     mcp_reg = json.loads((ROOT / "registry" / "mcp-server.json").read_text(encoding="utf-8"))
