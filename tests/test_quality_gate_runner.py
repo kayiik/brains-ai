@@ -80,7 +80,7 @@ def test_package_ci_builds_fresh_artifacts_before_core_surface() -> None:
         0
     ]
 
-    setup = package_job.index("actions/setup-node@v4")
+    setup = package_job.index("actions/setup-node@")
     pinned = package_job.index('node-version: "22"')
     install = package_job.index("npm ci --ignore-scripts")
     build = package_job.index("uv build")

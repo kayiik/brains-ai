@@ -422,6 +422,7 @@
       "tests/test_wire.py",
       "tests/test_work_assignment_surfaces.py",
       "tests/test_work_assignments.py",
+      "tests/test_workflow_action_pinning.py",
       "tests/test_workspace_aliases.py",
       "tests/test_workspaces_doctor.py",
       "tests/test_workspaces_prune.py",

@@ -94,6 +94,12 @@ def main() -> None:
             "HOME": str(home),
             "USERPROFILE": str(home),
             "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local/share"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "CI": "1",
+            "NO_COLOR": "1",
+            "OPENCODE_DISABLE_AUTOUPDATE": "1",
+            "OPENCODE_DISABLE_MODELS_FETCH": "1",
             "BRAINS_STATE_DIR": str(state),
             "BRAINS_DB_URL": f"sqlite:///{(state / 'brains.db').as_posix()}",
             "BRAINS_PREWARM_INDEX_ON_SESSION": "0",
@@ -181,14 +187,18 @@ def main() -> None:
         str(workspace),
         "synthetic first turn",
     ]
+    first_stderr = root / "first-stderr.log"
+    first_err_handle = first_stderr.open("wb")
     first = subprocess.Popen(
         command,
         env=environment,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=first_err_handle,
     )
 
-    def registration():
+    def registration(watch_proc=None):
+        if watch_proc is not None and watch_proc.poll() is not None:
+            raise RuntimeError(f"OpenCode exited early with status {watch_proc.returncode}")
         with SessionLocal() as session:
             row = session.query(Mailbox).filter(Mailbox.tool == "opencode").one_or_none()
             if row is None:
@@ -201,18 +211,25 @@ def main() -> None:
             return (row, attachment.session_id) if attachment is not None else None
 
     try:
-        # A clean OpenCode home may need to populate its local provider catalog
-        # before loading global plugins. Keep that bootstrap bounded while
-        # allowing the awaited turn-boundary hook to become observable.
-        mailbox, first_brains_id = _wait(registration, timeout=120)
+        # Disable OpenCode auto-update and remote models.dev catalog fetches so
+        # the isolated container attaches deterministically against MockProvider.
+        mailbox, first_brains_id = _wait(lambda: registration(first), timeout=120)
     except RuntimeError as exc:
-        first.terminate()
-        try:
-            first.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            first.kill()
-            first.wait(timeout=5)
-        raise RuntimeError("OpenCode did not attach") from exc
+        if first.poll() is None:
+            first.terminate()
+            try:
+                first.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                first.kill()
+                first.wait(timeout=5)
+        first_err_handle.close()
+        detail = first_stderr.read_text(encoding="utf-8", errors="replace")[-500:].strip()
+        raise RuntimeError(
+            f"OpenCode did not attach ({detail})" if detail else "OpenCode did not attach"
+        ) from exc
+    finally:
+        if not first_err_handle.closed:
+            first_err_handle.close()
     native_id = mailbox.native_tool_session_id
     if not native_id:
         raise RuntimeError("authoritative OpenCode Session ID was not attached")
