@@ -384,18 +384,42 @@ contains `can_advance`, `advance_blocked_reason`, `can_cancel`, and
 `cancel_blocked_reason`. Treat these as snapshot guidance: the write rechecks authority,
 state and liveness. Missing/out-of-scope work shares a `404`; human-channel refusal is
 `403`, state/revision/idempotency conflict is `409`, and invalid input is `422`.
-These endpoints add no public authentication exemption and no MCP tools: the current-main
-count remains 89; until the first stable release is published, the website shows no
-published stable release.
+These endpoints add no public authentication exemption; adding `wait_decision` brings
+the MCP surface to 90 tools. Until the first stable release is published, the website
+shows no published stable release.
+
+## Hosted box, incoming requests, and Decision Records (v2.0.0a1)
+
+- **One-container HTTPS box** — Run `deploy/box/compose.box.yml` with `BRAINS_API_KEY`,
+  `BRAINS_DOMAIN`, and `BRAINS_PUBLIC_URL`. SQLite persists on a Docker volume behind
+  Caddy TLS with no external database or broker.
+- **Scoped integration keys** — Mint least-privilege revocable credentials via
+  `POST /v1/credentials/integrations` with scopes drawn from `asks:read`, `asks:answer`,
+  `requests:create`, and `requests:read`. `agent_session` keys are refused `asks:answer`.
+- **Decision Records & policy-before-prompt** — `POST /v1/asks` and `file_decision_request`
+  accept typed `options`, canonical `payload_sha256`, `ttl_seconds`, `reuse_prior`, and
+  per-tool rules (`/v1/decision-policies`). External callers answer via
+  `POST /v1/asks/{code}/answer` with `payload_sha256` (`409 STALE_DECISION` on mismatch
+  or expiry, `409 APPROVAL_CONFLICT` on a second answer), verify digests via
+  `GET /v1/asks/{code}/receipt`, and resume durably across restarts with `wait_decision`.
+- **Incoming requests & machine daemon** — External systems submit work via
+  `POST /v1/requests` (`requests:create`, `Idempotency-Key` returning `409 IDEMPOTENCY_CONFLICT`
+  on payload mismatch) and read status/evidence via `GET /v1/requests/{code}`
+  (`requests:read`). Machines enrol at `POST /v1/machines/enrol`, send heartbeats, attach
+  bounded sessions (`409 CAPACITY_EXCEEDED`), and close via `POST /v1/sessions/{id}/close`
+  (`409 ACTIVE_TURN_IN_PROGRESS` or `409 PENDING_APPROVAL` when unsafe).
+- **Generic ACP launcher** — Loaded through entry-point group `brains.plugins.launcher`
+  (`acp`), scrubs host secrets from child environments, supports optional per-task git
+  worktree isolation, and turns native ACP `session/request_permission` requests into
+  Decision Records. Run `python scripts/demo_decision_journey.py` for an end-to-end demo.
 
 ## Local work assignments
 
 Use an assignment when you need a durable agreement about an objective and an attributable
-result from an existing Session. This branch provides the local assignment state foundation;
-remote runners and one-step launch are tracked under
-[#1](https://github.com/kayiik/brains-ai/issues/1) and
-[#4](https://github.com/kayiik/brains-ai/issues/4). Human authoring and inspection are also available through the
-[operator Work tab and HTTP family](#operator-work-in-the-browser).
+result from an existing Session. Human authoring and inspection are also available through the
+[operator Work tab and HTTP family](#operator-work-in-the-browser), while incoming external
+requests and one-step ACP launch are available through `/v1/requests` and the `acp`
+launcher plugin above.
 
 Every assignment CLI/MCP call requires a live Session owned by the authenticated operator
 in the assignment's Workspace. Use the registered Workspace path or a recorded alias, not an arbitrary new

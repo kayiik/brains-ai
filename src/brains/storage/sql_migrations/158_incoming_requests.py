@@ -61,8 +61,7 @@ def upgrade(conn: sqlite3.Connection) -> None:
         """
     )
     conn.execute(
-        "CREATE INDEX IF NOT EXISTS ix_enrolled_machines_org "
-        "ON enrolled_machines (org_id, status)"
+        "CREATE INDEX IF NOT EXISTS ix_enrolled_machines_org ON enrolled_machines (org_id, status)"
     )
     conn.execute(
         """

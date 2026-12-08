@@ -86,9 +86,7 @@ class PluginRegistry:
     def clear_overrides(self) -> None:
         self._overrides.clear()
 
-    def set_entry_point_provider(
-        self, provider: Callable[[str], list[Any]] | None
-    ) -> None:
+    def set_entry_point_provider(self, provider: Callable[[str], list[Any]] | None) -> None:
         self._ep_provider = provider or _default_entry_point_provider
 
     def discover(self, kind: str) -> dict[str, PluginDescriptor]:
@@ -111,7 +109,9 @@ class PluginRegistry:
         # Layer 2 & 3: importlib.metadata entry points — built-in first, then third-party.
         eps = list(self._ep_provider(group))
         builtin_eps = [ep for ep in eps if (_ep_dist_name(ep) or "").lower() in CORE_DIST_NAMES]
-        external_eps = [ep for ep in eps if (_ep_dist_name(ep) or "").lower() not in CORE_DIST_NAMES]
+        external_eps = [
+            ep for ep in eps if (_ep_dist_name(ep) or "").lower() not in CORE_DIST_NAMES
+        ]
 
         for is_external, batch in ((False, builtin_eps), (True, external_eps)):
             for ep in sorted(batch, key=lambda e: (e.name, getattr(e, "value", ""))):

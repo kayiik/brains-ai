@@ -124,7 +124,11 @@ def create_request(
     cleaned_title = (title or "").strip()
     if not cleaned_title:
         raise ValueError("title is required")
-    idem = idempotency_key.strip() if isinstance(idempotency_key, str) and idempotency_key.strip() else None
+    idem = (
+        idempotency_key.strip()
+        if isinstance(idempotency_key, str) and idempotency_key.strip()
+        else None
+    )
     payload_sha = canonical_request_sha256(
         kind=cleaned_kind,
         title=cleaned_title,

@@ -15,6 +15,13 @@ python scripts/check_traceability.py
 A healthy result exits zero and reports no documentation or traceability drift. The full
 repository gate owns generated core-surface validation with a fresh distribution build.
 
+CI is tiered into a fast blocking pull-request gate (`.github/workflows/ci.yml`, which
+verifies non-zero test execution via `scripts/check_junit_nonzero.py`) and a nightly,
+`main`, and release-tag native matrix (`.github/workflows/native-matrix.yml`). Release
+tags additionally pass `scripts/check_release_version.py` and the independent non-author
+verdict check `scripts/check_release_verdict.py`. Live single-container Compose
+verification runs via `scripts/verify_decision_journey_compose.py`.
+
 ## Full repository gate
 
 ```console

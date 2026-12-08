@@ -124,9 +124,7 @@ def require_operator(principal: Principal, *, operation: str) -> None:
             f"Runtime credentials authorize Runtime operations only; {operation} is refused"
         )
     if principal.is_integration or principal.is_agent_session:
-        raise forbidden(
-            f"scoped {principal.credential_kind} credentials cannot access {operation}"
-        )
+        raise forbidden(f"scoped {principal.credential_kind} credentials cannot access {operation}")
 
 
 def require_scope_access(principal: Principal, scope: str, *, operation: str) -> None:

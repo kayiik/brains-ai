@@ -524,8 +524,18 @@ class ApprovalRequest(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     decision_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class DecisionEnvelope(Base):
+    """Post-freeze Decision Record metadata attached 1:1 to ``approval_requests``."""
+
+    __tablename__ = "decision_envelopes"
+    __table_args__ = (Index("ix_decision_envelopes_payload_sha256", "payload_sha256"),)
+    approval_request_id: Mapped[int] = mapped_column(
+        ForeignKey("approval_requests.id"), primary_key=True
+    )
     options_json: Mapped[str | None] = mapped_column(Text, nullable=True)
-    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reuse_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     policy_rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -566,6 +576,15 @@ class ApprovalDecision(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class DecisionReceipt(Base):
+    """Post-freeze Decision Record receipt digest attached 1:1 to ``approval_decisions``."""
+
+    __tablename__ = "decision_receipts"
+    approval_decision_id: Mapped[int] = mapped_column(
+        ForeignKey("approval_decisions.id"), primary_key=True
+    )
     payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     receipt_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
 

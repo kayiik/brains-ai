@@ -35,9 +35,7 @@ def validate_verdict(tag: str, *, root: Path = ROOT) -> list[str]:
 
     verdict = fields.get("verdict", "").lower()
     if verdict not in ALLOWED_VERDICTS:
-        errors.append(
-            f"verdict must be one of {sorted(ALLOWED_VERDICTS)}, got {verdict!r}"
-        )
+        errors.append(f"verdict must be one of {sorted(ALLOWED_VERDICTS)}, got {verdict!r}")
 
     author = (fields.get("release_author") or "").strip().lower()
     reviewer = (fields.get("independent_reviewer") or "").strip().lower()

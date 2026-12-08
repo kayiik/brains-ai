@@ -60,21 +60,33 @@ It is not a team server. It has no multi-user model today.
 - **Communication** — durable local mailboxes between agent Sessions, proof-bound waiting
   for unread deliveries, and peer help requests where an answer must carry evidence.
 - **Knowledge** — recorded findings, scoped and searchable, so they are not re-derived.
-- **Human authority** — asks and approvals that are visible and attributable, and that
-  fail closed where the contract requires a person. A Session cannot resolve its own ask.
-  The owner may explicitly enable default-off ASK email notifications to their configured
-  address through optional SMTP. This standing consent permits one notification per newly
-  filed ASK, not approval of the requested action; SMTP acceptance is not recipient delivery.
+- **Human authority & Decision Records** — asks and approvals with typed options,
+  canonical `payload_sha256` binding, atomic CAS (`409 STALE_DECISION` /
+  `409 APPROVAL_CONFLICT`), fail-closed expiry, prior-decision reuse, verifiable receipts,
+  durable restart-resilient `wait_decision`, and per-tool policy-before-prompt
+  (`auto_approve`, `deny`, `escalate`). A Session cannot resolve its own ask, and
+  `agent_session` credentials cannot mint or use `asks:answer`. Optional default-off ASK
+  email notifications use `BRAINS_PUBLIC_URL` when configured.
+- **Scoped credentials & incoming requests** — revocable integration credentials scoped
+  to `asks:read`, `asks:answer`, `requests:create`, and `requests:read`, backing
+  idempotent `/v1/requests` (`409 IDEMPOTENCY_CONFLICT` on payload mismatch) with
+  evidence-bearing results.
+- **Plugin kernel, hosted box, machine daemon, and ACP launcher** — `importlib.metadata`
+  entry-point registry (`harness`, `channel`, `retrieval`, `launcher`) with swappable
+  harness plugins, single-container SQLite + Caddy HTTPS Compose deployment
+  (`deploy/box/compose.box.yml`), thin machine enrolment/heartbeats/bounded attach with
+  teardown guards (`409 ACTIVE_TURN_IN_PROGRESS` / `409 PENDING_APPROVAL`), optional
+  per-task git worktree isolation, and a generic ACP launcher plugin that scrubs host
+  secrets and routes native permission requests through Decision Records.
 - **Evidence** — a hash-chained audit log that can be recomputed, and a record of the
   decision behind every outward effect.
 - **Operations** — readiness reporting, queue diagnosis, backup, restore, and rollback
   against SQLite.
 - **Surfaces** — a browser console at `/app`, a native `/v1` control-plane API, a CLI, and
-  89 current-main MCP tools across four supported harnesses. Surface coverage differs:
-  ten protected operator work endpoints support controls in the existing Workspace Work
-  tab, while agent acceptance and evidence submission remain CLI/MCP operations. This
-  unreleased branch availability adds no MCP tools or SPA routes; until the first
-  stable release is published, the website shows no published stable release.
+  90 MCP tools across four built-in harness plugins. Surface coverage differs: ten
+  protected operator work endpoints support controls in the existing Workspace Work tab,
+  while agent acceptance and evidence submission remain CLI/MCP operations. Until the
+  first stable release is published, the website shows no published stable release.
 - **Repository lookup** — bounded text search. Not semantic.
 
 ## Not supported today
@@ -107,11 +119,12 @@ guests would receive narrowly scoped, time-limited collaboration access, not a f
 multi-organization model. Optional human-assistant integration, GitHub event linkage,
 scheduled recurring work, and external evidence retention extend that direction.
 
-The local assignment state foundation is available in this branch; remote runners and
-one-step launch are tracked under [#1](https://github.com/kayiik/brains-ai/issues/1) and
-[#4](https://github.com/kayiik/brains-ai/issues/4) (program [#7](https://github.com/kayiik/brains-ai/issues/7)).
-Local acceptance, reported evidence, and cooperative deadlines do not establish worker launch,
-OS-enforced budgets, new-Session takeover, or remote recovery.
+The local assignment state foundation, hosted one-container box, idempotent `/v1/requests`
+API, thin machine daemon, and generic ACP launcher plugin are shipped in `2.0.0a1`
+(delivering [#1](https://github.com/kayiik/brains-ai/issues/1)–[#4](https://github.com/kayiik/brains-ai/issues/4)
+and program [#7](https://github.com/kayiik/brains-ai/issues/7)). Local assignment
+acceptance, reported evidence, and cooperative deadlines remain separate from OS-enforced
+resource budgets or arbitrary multi-tenant isolation.
 
 The existing-peer protocol provides local coordination across existing Sessions, not a
 multi-day execution/checkout manager. Its durable proposal store is two standalone SQLite
