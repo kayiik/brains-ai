@@ -28,8 +28,10 @@ replace them with runtime includes.
 ## Release synchronization contract
 
 Maintain the site and release automation together on `main`. Site changes deploy
-through `site-deploy.yml`; release synchronization commits only generated page
-facts to `main` and explicitly deploys its artifact in the same run. See the
+through `site-deploy.yml`, which also verifies that the live deployed pages name
+the newest published stable release; release synchronization commits only
+generated page facts to `main`, dispatches `site-deploy.yml` on `main`, and
+waits for deployment and live verification to succeed. See the
 [maintenance/operations documentation](https://github.com/kayiik/brains-ai/blob/main/docs/OPERATIONS.md),
 [release conditions](https://github.com/kayiik/brains-ai/blob/main/docs/QUALITY_GATES.md#recurring-release-conditions)
 and [automation workflows](https://github.com/kayiik/brains-ai/tree/main/.github/workflows).

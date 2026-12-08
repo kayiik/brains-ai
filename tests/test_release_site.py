@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -17,6 +18,10 @@ SCRIPT = ROOT / "scripts/sync_release_site.py"
 SPEC = importlib.util.spec_from_file_location("sync_release_site", SCRIPT)
 sync = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sync)
+VERIFY_SCRIPT = ROOT / "scripts/verify_deployed_site.py"
+VERIFY_SPEC = importlib.util.spec_from_file_location("verify_deployed_site", VERIFY_SCRIPT)
+verify = importlib.util.module_from_spec(VERIFY_SPEC)
+VERIFY_SPEC.loader.exec_module(verify)
 REPOSITORY = "kayiik/brains-ai"
 PROJECT = '[project]\nversion = "0.0.1"\n'
 CAPABILITIES = 'CORE_MCP_TOOLS = frozenset({"first", "second"})\n'
@@ -634,14 +639,23 @@ def test_cli_end_to_end_and_malformed_json(tmp_path, mode):
     assert {path.name: path.read_bytes() for path in site.iterdir()} == previous
 
 
+_PINNED_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _assert_pinned_action(uses: str, expected_action: str) -> None:
+    action, sep, ref = uses.partition("@")
+    assert sep == "@" and action == expected_action and _PINNED_SHA_RE.fullmatch(ref), uses
+
+
 def test_workflow_release_hook_permissions_and_pages_repair():
     workflow = yaml.safe_load((ROOT / ".github/workflows/sync-release-site.yml").read_text())
     triggers = workflow.get("on", workflow.get(True))
     assert set(triggers) == {"workflow_call", "workflow_dispatch", "release"}
     assert triggers["release"]["types"] == ["published", "edited"]
     assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["concurrency"] == {"group": "pages", "cancel-in-progress": False}
-    assert workflow["jobs"]["sync"]["permissions"] == {"contents": "write", "pages": "read"}
+    assert workflow["concurrency"] == {"group": "sync-release-site", "cancel-in-progress": False}
+    assert set(workflow["jobs"]) == {"sync"}
+    assert workflow["jobs"]["sync"]["permissions"] == {"contents": "write", "actions": "write"}
     assert workflow["jobs"]["sync"]["if"] == (
         "github.ref == 'refs/heads/main' || github.event_name == 'release' || "
         "(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
@@ -672,49 +686,69 @@ def test_workflow_release_hook_permissions_and_pages_repair():
     assert '-- "${pages[@]}"' in push["run"]
     assert "git push origin HEAD:main" in push["run"]
     assert "--force" not in push["run"]
-    assert steps[-2]["uses"] == "actions/configure-pages@v5"
-    assert "enablement" not in steps[-2].get("with", {})
-    assert steps[-1]["uses"] == "actions/upload-pages-artifact@v3"
-    assert steps[-1]["with"] == {"path": "site"}
-    assert "if" not in steps[-1]
+    dispatch = steps[-1]
+    assert dispatch["name"] == "Dispatch and verify main site deployment"
+    assert "if" not in dispatch
+    assert "gh workflow run site-deploy.yml --ref main" in dispatch["run"]
+    assert 'gh run watch "$run_id" --exit-status' in dispatch["run"]
     release_workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
     hook = release_workflow["jobs"]["site"]
     assert hook["needs"] == "release"
     assert hook["uses"] == "./.github/workflows/sync-release-site.yml"
-    assert hook["permissions"] == {"contents": "write", "pages": "write", "id-token": "write"}
+    assert hook["permissions"] == {"contents": "write", "actions": "write"}
 
 
-def test_site_deploy_uses_trusted_main_and_serialized_artifact_deployment():
+def test_site_deploy_uses_trusted_main_and_verifies_live_release():
     workflow = yaml.safe_load((ROOT / ".github/workflows/site-deploy.yml").read_text())
     triggers = workflow.get("on", workflow.get(True))
     assert set(triggers) == {"push", "workflow_dispatch"}
     assert triggers["push"] == {
         "branches": ["main"],
-        "paths": ["site/**", ".github/workflows/site-deploy.yml"],
+        "paths": [
+            "site/**",
+            ".github/workflows/site-deploy.yml",
+            "scripts/verify_deployed_site.py",
+            "scripts/sync_release_site.py",
+        ],
     }
     assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["concurrency"] == {"group": "pages", "cancel-in-progress": False}
     build = workflow["jobs"]["build"]
     assert build["if"] == "github.ref == 'refs/heads/main'"
     assert build["permissions"] == {"contents": "read", "pages": "read"}
-    assert build["steps"] == [
-        {"uses": "actions/checkout@v4", "with": {"ref": "main", "persist-credentials": False}},
-        {"uses": "actions/configure-pages@v5"},
-        {"uses": "actions/upload-pages-artifact@v3", "with": {"path": "site"}},
-    ]
-    for filename, dependency in [("site-deploy.yml", "build"), ("sync-release-site.yml", "sync")]:
-        publisher = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
-        assert publisher["concurrency"] == {"group": "pages", "cancel-in-progress": False}
-        deploy = publisher["jobs"]["deploy"]
-        assert deploy["needs"] == dependency
-        assert "if" not in deploy
-        assert deploy["permissions"] == {"pages": "write", "id-token": "write"}
-        assert deploy["environment"] == {
-            "name": "github-pages",
-            "url": "${{ steps.deployment.outputs.page_url }}",
-        }
-        assert deploy["steps"] == [
-            {"name": "Deploy GitHub Pages", "id": "deployment", "uses": "actions/deploy-pages@v4"}
-        ]
+    assert len(build["steps"]) == 3
+    _assert_pinned_action(build["steps"][0]["uses"], "actions/checkout")
+    assert build["steps"][0].get("with") == {"ref": "main", "persist-credentials": False}
+    assert set(build["steps"][0]) == {"uses", "with"}
+    _assert_pinned_action(build["steps"][1]["uses"], "actions/configure-pages")
+    assert set(build["steps"][1]) == {"uses"}
+    _assert_pinned_action(build["steps"][2]["uses"], "actions/upload-pages-artifact")
+    assert build["steps"][2].get("with") == {"path": "site"}
+    assert set(build["steps"][2]) == {"uses", "with"}
+    deploy = workflow["jobs"]["deploy"]
+    assert deploy["needs"] == "build"
+    assert "if" not in deploy
+    assert deploy["permissions"] == {
+        "contents": "read",
+        "pages": "write",
+        "id-token": "write",
+    }
+    assert deploy["environment"] == {
+        "name": "github-pages",
+        "url": "${{ steps.deployment.outputs.page_url }}",
+    }
+    deploy_step = deploy["steps"][0]
+    assert deploy_step["name"] == "Deploy GitHub Pages"
+    assert deploy_step["id"] == "deployment"
+    _assert_pinned_action(deploy_step["uses"], "actions/deploy-pages")
+    assert set(deploy_step) == {"name", "id", "uses"}
+    _assert_pinned_action(deploy["steps"][1]["uses"], "actions/checkout")
+    _assert_pinned_action(deploy["steps"][2]["uses"], "actions/setup-python")
+    verify_step = deploy["steps"][-1]
+    assert verify_step["name"] == "Verify deployed page names latest published release"
+    assert verify_step["env"]["PAGE_URL"] == "${{ steps.deployment.outputs.page_url }}"
+    assert "python scripts/verify_deployed_site.py" in verify_step["run"]
+    assert '--site-url "$PAGE_URL"' in verify_step["run"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="requires Linux bash")
@@ -772,3 +806,209 @@ elif args[0] == "diff":
         assert calls[3] == ["push", "origin", "HEAD:main"]
     else:
         assert len(calls) == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires Linux bash")
+def test_dispatch_step_triggers_main_deploy_and_watches_new_run(tmp_path):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/sync-release-site.yml").read_text())
+    script = next(
+        step["run"]
+        for step in workflow["jobs"]["sync"]["steps"]
+        if step.get("name") == "Dispatch and verify main site deployment"
+    )
+    git_bin = tmp_path / "git"
+    git_bin.write_text("#!/usr/bin/env python3\nprint('abc1234')\n")
+    git_bin.chmod(0o755)
+    gh_bin = tmp_path / "gh"
+    gh_bin.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+calls_file = Path(os.environ["CALLS"])
+with calls_file.open("a") as handle:
+    handle.write(json.dumps(args) + "\\n")
+count_file = Path(os.environ["POLL_COUNT"])
+if args[:1] == ["api"] and "--jq" in args:
+    print("100")
+elif args[:2] == ["workflow", "run"]:
+    pass
+elif args[:1] == ["api"]:
+    n = int(count_file.read_text()) if count_file.exists() else 0
+    count_file.write_text(str(n + 1))
+    runs = [{"id": 100}] if n == 0 else [{"id": 100}, {"id": 105}]
+    print(json.dumps({"workflow_runs": runs}))
+elif args[:2] == ["run", "watch"]:
+    assert args == ["run", "watch", "105", "--exit-status"]
+else:
+    sys.exit(2)
+""")
+    gh_bin.chmod(0o755)
+    sleep_bin = tmp_path / "sleep"
+    sleep_bin.write_text("#!/bin/sh\nexit 0\n")
+    sleep_bin.chmod(0o755)
+    calls_path = tmp_path / "calls"
+    result = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "GITHUB_REPOSITORY": REPOSITORY,
+            "CALLS": str(calls_path),
+            "POLL_COUNT": str(tmp_path / "polls"),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    calls = [json.loads(line) for line in calls_path.read_text().splitlines()]
+    assert ["workflow", "run", "site-deploy.yml", "--ref", "main"] in calls
+    assert calls[-1] == ["run", "watch", "105", "--exit-status"]
+
+
+def _synced_site_pages(records: list[dict], tmp_path: Path) -> dict[str, str]:
+    site = tmp_path / "site"
+    site.mkdir(parents=True)
+    directory_pages(site)
+    sync.sync_site(site, records, PROJECT, CAPABILITIES, REPOSITORY)
+    return {name: (site / name).read_text(encoding="utf-8") for name in verify.VERIFIED_PAGES}
+
+
+def test_verify_deployed_site_accepts_current_repo_site_for_v0_0_1():
+    pages = {
+        name: (ROOT / "site" / name).read_text(encoding="utf-8") for name in verify.VERIFIED_PAGES
+    }
+    assert verify.verify_page_contents("v0.0.1", pages) == []
+
+
+def test_verify_deployed_site_rejects_stale_prerelease_or_older_tag(tmp_path):
+    stale = _synced_site_pages([], tmp_path / "empty")
+    errors = verify.verify_page_contents("v0.0.1", stale)
+    assert any("index.html" in err and "v0.0.1" in err for err in errors)
+    assert any("releases.html" in err and "v0.0.1" in err for err in errors)
+    assert any("quickstart.html" in err and "v0.0.1" in err for err in errors)
+
+    older = _synced_site_pages([release("v0.0.1")], tmp_path / "older")
+    older_errors = verify.verify_page_contents("v0.0.2", older)
+    assert any("index.html" in err and "v0.0.2" in err for err in older_errors)
+    assert any("releases.html" in err and "v0.0.2" in err for err in older_errors)
+    assert any("quickstart.html" in err and "v0.0.2" in err for err in older_errors)
+
+
+def test_verify_deployed_site_retries_until_cdn_propagates(tmp_path):
+    stale = _synced_site_pages([], tmp_path / "stale")
+    fresh = _synced_site_pages([release("v0.0.1")], tmp_path / "fresh")
+    calls = 0
+
+    def fake_fetch(url: str, *, timeout: float) -> str:
+        nonlocal calls
+        calls += 1
+        source = stale if calls <= 3 else fresh
+        if "releases.html" in url:
+            return source["releases.html"]
+        if "quickstart.html" in url:
+            return source["quickstart.html"]
+        return source["index.html"]
+
+    slept: list[float] = []
+    message = verify.verify_deployed_site(
+        "https://kayiik.github.io/brains-ai/",
+        [release("v0.0.1"), release("v2.0.0a1", prerelease=True)],
+        REPOSITORY,
+        attempts=3,
+        delay=5.0,
+        fetcher=fake_fetch,
+        sleeper=slept.append,
+    )
+    assert "v0.0.1" in message
+    assert slept == [5.0]
+
+
+def test_verify_deployed_site_fails_closed_when_still_stale(tmp_path):
+    stale = _synced_site_pages([], tmp_path / "stale")
+
+    def fake_fetch(url: str, *, timeout: float) -> str:
+        if "releases.html" in url:
+            return stale["releases.html"]
+        if "quickstart.html" in url:
+            return stale["quickstart.html"]
+        return stale["index.html"]
+
+    with pytest.raises(ValueError, match="v0.0.1"):
+        verify.verify_deployed_site(
+            "https://kayiik.github.io/brains-ai/",
+            [release("v0.0.1")],
+            REPOSITORY,
+            attempts=2,
+            delay=0.0,
+            fetcher=fake_fetch,
+        )
+
+
+def test_verify_deployed_site_cli_against_local_http_server(tmp_path):
+    import functools
+    import http.server
+    import threading
+
+    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:
+            return
+
+    bound = functools.partial(QuietHandler, directory=str(ROOT / "site"))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), bound)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        releases_file = tmp_path / "releases.json"
+        releases_file.write_text(json.dumps([release("v0.0.1")]), encoding="utf-8")
+        port = server.server_address[1]
+        base_url = f"http://127.0.0.1:{port}/"
+        ok = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(VERIFY_SCRIPT),
+                "--site-url",
+                base_url,
+                "--releases",
+                str(releases_file),
+                "--repository",
+                REPOSITORY,
+                "--attempts",
+                "1",
+                "--delay",
+                "0",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert ok.returncode == 0, ok.stderr
+        assert "v0.0.1" in ok.stdout
+
+        releases_file.write_text(json.dumps([release("v0.0.2")]), encoding="utf-8")
+        fail = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(VERIFY_SCRIPT),
+                "--site-url",
+                base_url,
+                "--releases",
+                str(releases_file),
+                "--repository",
+                REPOSITORY,
+                "--attempts",
+                "1",
+                "--delay",
+                "0",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert fail.returncode == 1
+        assert "v0.0.2" in fail.stderr
+    finally:
+        server.shutdown()
+        server.server_close()
