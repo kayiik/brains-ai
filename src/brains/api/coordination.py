@@ -33,7 +33,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from brains.api.pagination import paginate
@@ -51,13 +51,17 @@ from brains.authz.principal import (
     CAP_ORG_WRITE,
     SCOPE_ASKS_ANSWER,
     SCOPE_ASKS_READ,
+    SCOPE_REQUESTS_CREATE,
+    SCOPE_REQUESTS_READ,
     Principal,
 )
 from brains.control import assignments as assignments_ctl
 from brains.control import decision_policy as decision_policy_ctl
 from brains.control import decisions as decisions_ctl
+from brains.control import requests as requests_ctl
 from brains.control import session_commands as commands_ctl
 from brains.control import sessions as sessions_ctl
+from brains.daemon import thin as thin_daemon_ctl
 
 router = APIRouter(prefix="/v1")
 
@@ -113,6 +117,61 @@ class MintIntegrationCredentialBody(BaseModel):
     scopes: list[str] = Field(min_length=1)
     label: str = Field(min_length=1, max_length=128)
     ttl_seconds: int = Field(default=60 * 60 * 24 * 90, ge=0)
+
+
+class IncomingRequestCreateBody(BaseModel):
+    org_id: int | None = None
+    title: str = Field(min_length=1, max_length=256)
+    body: str = ""
+    kind: str = "task"
+    workspace_path: str | None = None
+    source: str | None = None
+    idempotency_key: str | None = None
+    metadata: dict[str, Any] | None = None
+    isolate_worktree: bool = False
+
+
+class IncomingRequestClaimBody(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+    machine_id: str | None = None
+    worktree_path: str | None = None
+
+
+class IncomingRequestCompleteBody(BaseModel):
+    status: str = "completed"
+    result_summary: str = Field(min_length=1, max_length=4000)
+    evidence: dict[str, Any] | None = None
+
+
+class MachineEnrolBody(BaseModel):
+    machine_id: str = Field(min_length=1, max_length=64)
+    org_id: int | None = None
+    label: str | None = None
+    os_name: str | None = None
+    max_sessions: int = Field(default=4, ge=1, le=64)
+    metadata: dict[str, Any] | None = None
+
+
+class MachineHeartbeatBody(BaseModel):
+    status: str = "online"
+    metadata: dict[str, Any] | None = None
+
+
+class MachineAttachBody(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+    request_code: str | None = None
+    workspace_path: str | None = None
+    isolate_worktree: bool = False
+
+
+class SessionTurnBody(BaseModel):
+    turn_id: str | None = None
+
+
+class SessionCloseBody(BaseModel):
+    summary: str = ""
+    cleanup_task_worktree: bool = False
+    workspace_path: str | None = None
 
 
 class ApprovalRouteBody(BaseModel):
@@ -478,6 +537,256 @@ def revoke_integration_key(
     )
     revoked = creds_ctl.revoke_credential(credential_id)
     return {"credential_id": credential_id, "revoked": bool(revoked)}
+
+
+# --------------------------------------------------------------------------- #
+# Incoming Requests API (M4 / #2, #18)
+# --------------------------------------------------------------------------- #
+
+
+@router.post("/requests")
+def create_incoming_request(
+    body: IncomingRequestCreateBody,
+    idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: Principal = Depends(require_scoped_principal(SCOPE_REQUESTS_CREATE)),
+) -> dict:
+    target_org_id = body.org_id
+    if principal.is_integration or principal.is_agent_session:
+        if target_org_id is not None and target_org_id != principal.scoped_org_id:
+            raise policy.forbidden("scoped credential cannot create requests in another org")
+        target_org_id = principal.scoped_org_id
+    elif target_org_id is not None:
+        policy.require_capability(principal, CAP_ORG_WRITE, target_org_id, entity="org", ref=target_org_id)
+
+    idem = idempotency_key_header or body.idempotency_key
+    try:
+        return requests_ctl.create_request(
+            org_id=target_org_id,
+            title=body.title,
+            body=body.body,
+            kind=body.kind,
+            workspace_path=body.workspace_path,
+            source=body.source,
+            idempotency_key=idem,
+            metadata=body.metadata,
+            isolate_worktree=body.isolate_worktree,
+            created_by=principal.describe(),
+        )
+    except requests_ctl.IdempotencyConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.get("/requests")
+def list_incoming_requests(
+    status: str | None = None,
+    limit: int | None = None,
+    cursor: str | None = None,
+    principal: Principal = Depends(require_scoped_principal(SCOPE_REQUESTS_READ)),
+) -> dict:
+    org_filter = (
+        principal.scoped_org_id if (principal.is_integration or principal.is_agent_session) else None
+    )
+    rows = requests_ctl.list_requests(org_id=org_filter, status=status)
+    visible_orgs = principal.visible_org_ids()
+    if visible_orgs is not None:
+        rows = [r for r in rows if r["org_id"] in visible_orgs]
+    return paginate(rows, limit=limit, cursor=cursor)
+
+
+@router.get("/requests/{code}")
+def get_incoming_request(
+    code: str,
+    principal: Principal = Depends(require_scoped_principal(SCOPE_REQUESTS_READ)),
+) -> dict:
+    row = requests_ctl.get_request(code)
+    if row is None:
+        raise policy.not_found("request", code)
+    if principal.is_integration or principal.is_agent_session:
+        policy.require_scope_access(principal, SCOPE_REQUESTS_READ, operation=f"request {code}")
+        if principal.scoped_org_id != row["org_id"]:
+            raise policy.not_found("request", code)
+    else:
+        policy.require_capability(principal, CAP_ORG_READ, row["org_id"], entity="request", ref=code)
+    return row
+
+
+@router.post("/requests/{code}/claim")
+def claim_incoming_request(
+    code: str,
+    body: IncomingRequestClaimBody,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    existing = requests_ctl.get_request(code)
+    if existing is None:
+        raise policy.not_found("request", code)
+    policy.require_capability(
+        principal, CAP_ORG_WRITE, existing["org_id"], entity="request", ref=code
+    )
+    try:
+        return requests_ctl.claim_request(
+            code,
+            session_id=body.session_id,
+            machine_id=body.machine_id,
+            worktree_path=body.worktree_path,
+            actor=principal.describe(),
+        )
+    except requests_ctl.RequestStateError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "REQUEST_CONFLICT", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/requests/{code}/complete")
+def complete_incoming_request(
+    code: str,
+    body: IncomingRequestCompleteBody,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    existing = requests_ctl.get_request(code)
+    if existing is None:
+        raise policy.not_found("request", code)
+    policy.require_capability(
+        principal, CAP_ORG_WRITE, existing["org_id"], entity="request", ref=code
+    )
+    try:
+        return requests_ctl.complete_request(
+            code,
+            status=body.status,
+            result_summary=body.result_summary,
+            evidence=body.evidence,
+            actor=principal.describe(),
+        )
+    except requests_ctl.RequestStateError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "REQUEST_CONFLICT", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+# --------------------------------------------------------------------------- #
+# Thin Machine Daemon & Teardown Guard (M4 / #1, #4, #18)
+# --------------------------------------------------------------------------- #
+
+
+@router.post("/machines/enrol")
+def enrol_thin_machine(
+    body: MachineEnrolBody,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    if body.org_id is not None:
+        policy.require_capability(principal, CAP_ORG_WRITE, body.org_id, entity="org", ref=body.org_id)
+    try:
+        return thin_daemon_ctl.enrol_machine(
+            machine_id=body.machine_id,
+            org_id=body.org_id,
+            label=body.label,
+            os_name=body.os_name,
+            max_sessions=body.max_sessions,
+            credential_id=principal.credential_id,
+            metadata=body.metadata,
+            actor=principal.describe(),
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/machines/{machine_id}/heartbeat")
+def heartbeat_thin_machine(
+    machine_id: str,
+    body: MachineHeartbeatBody | None = None,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    payload = body or MachineHeartbeatBody()
+    try:
+        return thin_daemon_ctl.heartbeat_machine(
+            machine_id, status=payload.status, metadata=payload.metadata
+        )
+    except ValueError as exc:
+        raise policy.not_found("machine", machine_id) from exc
+
+
+@router.get("/machines")
+def list_thin_machines(
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    rows = thin_daemon_ctl.list_machines()
+    visible_orgs = principal.visible_org_ids()
+    if visible_orgs is not None:
+        rows = [r for r in rows if r["org_id"] in visible_orgs]
+    return {"machines": rows}
+
+
+@router.post("/machines/{machine_id}/attach")
+def attach_machine_session(
+    machine_id: str,
+    body: MachineAttachBody,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    _authorized_session(principal, body.session_id, CAP_ORG_WRITE)
+    try:
+        return thin_daemon_ctl.attach_session_to_machine(
+            machine_id=machine_id,
+            session_id=body.session_id,
+            request_code=body.request_code,
+            workspace_path=body.workspace_path,
+            isolate_worktree=body.isolate_worktree,
+            actor=principal.describe(),
+        )
+    except thin_daemon_ctl.MachineCapacityError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "CAPACITY_EXCEEDED", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/sessions/{session_id}/turn")
+def set_session_turn_endpoint(
+    session_id: str,
+    body: SessionTurnBody,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    _authorized_session(principal, session_id, CAP_ORG_WRITE)
+    try:
+        return thin_daemon_ctl.set_session_turn(session_id, body.turn_id)
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/sessions/{session_id}/close")
+def close_session_guarded_endpoint(
+    session_id: str,
+    body: SessionCloseBody | None = None,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    _authorized_session(principal, session_id, CAP_ORG_WRITE)
+    payload = body or SessionCloseBody()
+    try:
+        return thin_daemon_ctl.close_session_guarded(
+            session_id,
+            summary=payload.summary,
+            cleanup_task_worktree=payload.cleanup_task_worktree,
+            workspace_path=payload.workspace_path,
+            actor=principal.describe(),
+        )
+    except thin_daemon_ctl.SessionTeardownBlockedError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": exc.reason_code, "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
 
 
 # --------------------------------------------------------------------------- #
