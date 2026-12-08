@@ -21,7 +21,7 @@ from brains.control import sessions as sessions_ctl
 from brains.main import app
 from brains.storage.db import SessionLocal, engine
 from brains.storage.migrations import init_db
-from brains.storage.models import ApprovalRequest, Org
+from brains.storage.models import ApprovalRequest, DecisionEnvelope, Org
 
 
 def utc_now() -> datetime:
@@ -121,7 +121,9 @@ def test_decision_record_options_hash_cas_and_negative_controls(isolated_m2_env)
     assert len(ask["options"]) == 2
 
     # Scoped asks:read can list and inspect the ask; requests:create cannot.
-    assert client.get("/v1/asks", headers={"Authorization": f"Bearer {ro_secret}"}).status_code == 200
+    assert (
+        client.get("/v1/asks", headers={"Authorization": f"Bearer {ro_secret}"}).status_code == 200
+    )
     assert (
         client.get(f"/v1/asks/{code}", headers={"Authorization": f"Bearer {ro_secret}"}).status_code
         == 200
@@ -225,7 +227,9 @@ def test_expiry_fails_closed_and_blocks_answer(isolated_m2_env):
     # Force expiry in the past to test deterministic fail-closed transition.
     with SessionLocal() as session:
         row = session.query(ApprovalRequest).filter(ApprovalRequest.code == code).one()
-        row.expires_at = utc_now() - timedelta(seconds=5)
+        env = session.get(DecisionEnvelope, row.id)
+        assert env is not None
+        env.expires_at = utc_now() - timedelta(seconds=5)
         session.commit()
 
     # Answering an expired ask fails closed with 409 STALE_DECISION.

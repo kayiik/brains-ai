@@ -41,7 +41,9 @@ def m4_env(tmp_path: Path, auth_headers):
     repo_dir = tmp_path / "sample-repo"
     repo_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "-q"], cwd=str(repo_dir), check=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(repo_dir), check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=str(repo_dir), check=True
+    )
     subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(repo_dir), check=True)
     (repo_dir / "README.md").write_text("# sample\n", encoding="utf-8")
     subprocess.run(["git", "add", "README.md"], cwd=str(repo_dir), check=True)

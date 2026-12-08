@@ -165,9 +165,7 @@ def _handle_acp_permission_request(
             chosen_opt_id = allow_opt or decision_options[0]["id"]
         else:
             chosen_opt_id = str(chosen)
-        acp_result: dict[str, Any] = {
-            "outcome": {"outcome": "selected", "optionId": chosen_opt_id}
-        }
+        acp_result: dict[str, Any] = {"outcome": {"outcome": "selected", "optionId": chosen_opt_id}}
     else:
         acp_result = {"outcome": {"outcome": "cancelled"}}
 

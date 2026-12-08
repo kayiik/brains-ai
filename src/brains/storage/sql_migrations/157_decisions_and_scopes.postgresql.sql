@@ -3,19 +3,23 @@ ALTER TABLE api_credentials
     ADD COLUMN IF NOT EXISTS scopes_json TEXT,
     ADD COLUMN IF NOT EXISTS session_id VARCHAR(32);
 
-ALTER TABLE approval_requests
-    ADD COLUMN IF NOT EXISTS options_json TEXT,
-    ADD COLUMN IF NOT EXISTS payload_sha256 VARCHAR(64),
-    ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE,
-    ADD COLUMN IF NOT EXISTS reuse_key VARCHAR(64),
-    ADD COLUMN IF NOT EXISTS policy_rule_id INTEGER;
+CREATE TABLE IF NOT EXISTS decision_envelopes (
+    approval_request_id INTEGER NOT NULL PRIMARY KEY REFERENCES approval_requests(id),
+    options_json TEXT,
+    payload_sha256 VARCHAR(64),
+    expires_at TIMESTAMP WITH TIME ZONE,
+    reuse_key VARCHAR(64),
+    policy_rule_id INTEGER
+);
 
-CREATE INDEX IF NOT EXISTS ix_approval_requests_payload_sha256
-    ON approval_requests (payload_sha256);
+CREATE INDEX IF NOT EXISTS ix_decision_envelopes_payload_sha256
+    ON decision_envelopes (payload_sha256);
 
-ALTER TABLE approval_decisions
-    ADD COLUMN IF NOT EXISTS payload_sha256 VARCHAR(64),
-    ADD COLUMN IF NOT EXISTS receipt_sha256 VARCHAR(64);
+CREATE TABLE IF NOT EXISTS decision_receipts (
+    approval_decision_id INTEGER NOT NULL PRIMARY KEY REFERENCES approval_decisions(id),
+    payload_sha256 VARCHAR(64),
+    receipt_sha256 VARCHAR(64)
+);
 
 CREATE TABLE IF NOT EXISTS decision_policies (
     id SERIAL PRIMARY KEY,

@@ -106,7 +106,11 @@ def enrol_machine(
             session,
             actor=actor,
             action="machine.enrolled",
-            payload={"machine_id": cleaned_id, "org_id": resolved_org, "max_sessions": max_sessions},
+            payload={
+                "machine_id": cleaned_id,
+                "org_id": resolved_org,
+                "max_sessions": max_sessions,
+            },
         )
         session.commit()
         session.refresh(row)

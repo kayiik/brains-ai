@@ -36,7 +36,7 @@ def _free_port() -> int:
 def run_demo() -> dict[str, object]:
     import brains
 
-    with tempfile.TemporaryDirectory(prefix="brains-v2-demo-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="brains-v2-demo-", ignore_cleanup_errors=True) as tmp:
         root = Path(tmp)
         state_dir = root / "state"
         repo_dir = root / "demo-repo"
@@ -59,7 +59,16 @@ def run_demo() -> dict[str, object]:
 
         def start_server() -> subprocess.Popen[str]:
             proc = subprocess.Popen(
-                [sys.executable, "-m", "uvicorn", "brains.main:app", "--host", "127.0.0.1", "--port", str(port)],
+                [
+                    sys.executable,
+                    "-m",
+                    "uvicorn",
+                    "brains.main:app",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                ],
                 env=env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -79,7 +88,11 @@ def run_demo() -> dict[str, object]:
             mint = httpx.post(
                 f"{base_url}/v1/credentials/integrations",
                 headers=admin_headers,
-                json={"org_id": org_id, "scopes": ["asks:read", "asks:answer"], "label": "phone-approver"},
+                json={
+                    "org_id": org_id,
+                    "scopes": ["asks:read", "asks:answer"],
+                    "label": "phone-approver",
+                },
                 timeout=5.0,
             )
             mint.raise_for_status()
@@ -113,7 +126,11 @@ def run_demo() -> dict[str, object]:
             ans = httpx.post(
                 f"{base_url}/v1/asks/{code}/answer",
                 headers=phone_headers,
-                json={"answer": "approve", "reasoning": "approved from mobile", "payload_sha256": payload_sha},
+                json={
+                    "answer": "approve",
+                    "reasoning": "approved from mobile",
+                    "payload_sha256": payload_sha,
+                },
                 timeout=5.0,
             )
             ans.raise_for_status()
@@ -127,11 +144,15 @@ def run_demo() -> dict[str, object]:
             print("[4/5] Hard-restarted Brains server process against persistent SQLite volume")
 
             # 5. Session resumes and verifies the recomputed receipt + HMAC audit chain.
-            verify = httpx.get(f"{base_url}/v1/asks/{code}/receipt", headers=phone_headers, timeout=5.0)
+            verify = httpx.get(
+                f"{base_url}/v1/asks/{code}/receipt", headers=phone_headers, timeout=5.0
+            )
             verify.raise_for_status()
             receipt = verify.json()
             assert receipt["valid"] is True and receipt["audit_verified"] is True
-            print(f"[5/5] Resumed after restart: chosen={receipt['chosen']} valid={receipt['valid']} audit_verified={receipt['audit_verified']}")
+            print(
+                f"[5/5] Resumed after restart: chosen={receipt['chosen']} valid={receipt['valid']} audit_verified={receipt['audit_verified']}"
+            )
             return {
                 "version": brains.__version__,
                 "ask_code": code,
@@ -147,6 +168,7 @@ def run_demo() -> dict[str, object]:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

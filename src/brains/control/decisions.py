@@ -23,6 +23,8 @@ from brains.storage.models import (
     ApprovalDecision,
     ApprovalRequest,
     ApprovalRouting,
+    DecisionEnvelope,
+    DecisionReceipt,
     GovernedAction,
     Operator,
     OrgMember,
@@ -344,13 +346,19 @@ def create_request_in_session(
             proposed_answer=proposed_answer,
             status="open",
             metadata_json=json.dumps(metadata or {}),
+        ),
+    )
+    session.add(
+        DecisionEnvelope(
+            approval_request_id=row.id,
             options_json=json.dumps(norm_options) if norm_options else None,
             payload_sha256=digest,
             expires_at=_as_utc(expires_at),
             reuse_key=digest,
             policy_rule_id=policy_rule_id,
-        ),
+        )
     )
+    session.flush()
     return row.code
 
 
@@ -435,7 +443,9 @@ def file_decision_request(
             auto_chosen = "approve" if auto_status == "resolved" else "deny"
             if norm_options:
                 wanted_effect = "allow" if auto_status == "resolved" else "deny"
-                matched = next((o["id"] for o in norm_options if o["effect"] == wanted_effect), None)
+                matched = next(
+                    (o["id"] for o in norm_options if o["effect"] == wanted_effect), None
+                )
                 if matched:
                     auto_chosen = matched
             now = utc_now()
@@ -449,23 +459,17 @@ def file_decision_request(
                     body=body,
                     proposed_answer=proposed_answer,
                     session_id=session_id,
-                    metadata={**(metadata or {}), "tool_name": tool_name, "policy_decision": verdict},
+                    metadata={
+                        **(metadata or {}),
+                        "tool_name": tool_name,
+                        "policy_decision": verdict,
+                    },
                     options=norm_options,
                     payload=payload,
                     expires_at=expires_at,
                     policy_rule_id=verdict["policy_id"],
                 )
                 ask = session.query(ApprovalRequest).filter(ApprovalRequest.code == code).one()
-                dec_code = _next_code(session, ApprovalDecision, "DEC")
-                receipt = compute_receipt_sha256(
-                    code=code,
-                    decision_code=dec_code,
-                    payload_sha256=digest,
-                    chosen=auto_chosen,
-                    status=auto_status,
-                    resolved_by=actor,
-                    decided_at=decided_iso,
-                )
                 decision = insert_coded_row_in_session(
                     session,
                     lambda: _next_code(session, ApprovalDecision, "DEC"),
@@ -475,27 +479,33 @@ def file_decision_request(
                         chosen=auto_chosen,
                         reasoning=verdict["reason"],
                         decided_at=now,
-                        payload_sha256=digest,
-                        receipt_sha256=compute_receipt_sha256(
-                            code=code,
-                            decision_code=dcode,
-                            payload_sha256=digest,
-                            chosen=auto_chosen,
-                            status=auto_status,
-                            resolved_by=actor,
-                            decided_at=decided_iso,
-                        ),
                         metadata_json=json.dumps(
                             {
                                 "resolved_by": actor,
                                 "policy_id": verdict["policy_id"],
                                 "policy_decision": verdict["decision"],
                                 "reason": verdict["reason"],
+                                "decided_at": decided_iso,
                             }
                         ),
                     ),
                 )
-                receipt = decision.receipt_sha256 or receipt
+                receipt = compute_receipt_sha256(
+                    code=code,
+                    decision_code=decision.code,
+                    payload_sha256=digest,
+                    chosen=auto_chosen,
+                    status=auto_status,
+                    resolved_by=actor,
+                    decided_at=decided_iso,
+                )
+                session.add(
+                    DecisionReceipt(
+                        approval_decision_id=decision.id,
+                        payload_sha256=digest,
+                        receipt_sha256=receipt,
+                    )
+                )
                 ask.status = auto_status
                 ask.resolved_at = now
                 ask.decision_id = decision.id
@@ -552,46 +562,54 @@ def file_decision_request(
     if reuse_prior:
         now = utc_now()
         with SessionLocal() as session:
-            prior = (
-                session.query(ApprovalRequest)
+            prior_pair = (
+                session.query(ApprovalRequest, DecisionEnvelope)
+                .join(
+                    DecisionEnvelope,
+                    DecisionEnvelope.approval_request_id == ApprovalRequest.id,
+                )
                 .filter(
                     ApprovalRequest.workspace_id == workspace.id,
-                    ApprovalRequest.payload_sha256 == digest,
+                    DecisionEnvelope.payload_sha256 == digest,
                     ApprovalRequest.status == "resolved",
                 )
                 .order_by(ApprovalRequest.id.desc())
                 .first()
             )
-            if prior is not None and prior.decision_id is not None:
-                prior_exp = _as_utc(prior.expires_at)
-                if prior_exp is None or prior_exp > now:
-                    prior_dec = session.get(ApprovalDecision, prior.decision_id)
-                    if prior_dec is not None:
-                        audit.append_in_session(
-                            session,
-                            actor=f"session:{session_id}" if session_id else "system:reuse",
-                            action="decision.reused",
-                            payload={
-                                "reused_code": prior.code,
+            if prior_pair is not None:
+                prior, prior_env = prior_pair
+                if prior.decision_id is not None:
+                    prior_exp = _as_utc(prior_env.expires_at)
+                    if prior_exp is None or prior_exp > now:
+                        prior_dec = session.get(ApprovalDecision, prior.decision_id)
+                        if prior_dec is not None:
+                            prior_rec = session.get(DecisionReceipt, prior_dec.id)
+                            prior_receipt_sha = prior_rec.receipt_sha256 if prior_rec else None
+                            audit.append_in_session(
+                                session,
+                                actor=f"session:{session_id}" if session_id else "system:reuse",
+                                action="decision.reused",
+                                payload={
+                                    "reused_code": prior.code,
+                                    "decision": prior_dec.code,
+                                    "payload_sha256": digest,
+                                    "receipt_sha256": prior_receipt_sha,
+                                },
+                                workspace_id=workspace.id,
+                            )
+                            session.commit()
+                            return {
+                                "code": prior.code,
                                 "decision": prior_dec.code,
+                                "status": prior.status,
+                                "chosen": prior_dec.chosen,
+                                "reasoning": prior_dec.reasoning,
+                                "workspace": workspace.slug,
                                 "payload_sha256": digest,
-                                "receipt_sha256": prior_dec.receipt_sha256,
-                            },
-                            workspace_id=workspace.id,
-                        )
-                        session.commit()
-                        return {
-                            "code": prior.code,
-                            "decision": prior_dec.code,
-                            "status": prior.status,
-                            "chosen": prior_dec.chosen,
-                            "reasoning": prior_dec.reasoning,
-                            "workspace": workspace.slug,
-                            "payload_sha256": digest,
-                            "receipt_sha256": prior_dec.receipt_sha256,
-                            "options": _parse_options(prior.options_json),
-                            "reused": True,
-                        }
+                                "receipt_sha256": prior_receipt_sha,
+                                "options": _parse_options(prior_env.options_json),
+                                "reused": True,
+                            }
 
     with SessionLocal() as session:
         code = create_request_in_session(
@@ -999,7 +1017,8 @@ def list_open_decisions(
         result: list[dict] = []
         expired_ids: list[tuple[int, str, int | None]] = []
         for row, workspace, routing, assigned_slug in rows:
-            exp = _as_utc(row.expires_at)
+            env = session.get(DecisionEnvelope, row.id)
+            exp = _as_utc(env.expires_at) if env is not None else None
             if exp is not None and exp <= now:
                 expired_ids.append((row.id, row.code, row.workspace_id))
                 continue
@@ -1017,8 +1036,8 @@ def list_open_decisions(
                     "status": row.status,
                     "kind": metadata.get("kind"),
                     "metadata": metadata,
-                    "options": _parse_options(row.options_json),
-                    "payload_sha256": row.payload_sha256,
+                    "options": _parse_options(env.options_json if env is not None else None),
+                    "payload_sha256": env.payload_sha256 if env is not None else None,
                     "expires_at": exp.isoformat() if exp else None,
                     **_routing_to_dict(routing, assigned_slug),
                 }
@@ -1066,7 +1085,8 @@ def resolve_decision(
             raise ValueError(f"unknown decision request: {code}")
         assert_resolver_allowed(session, ask, principal, resolving_session_id=resolving_session_id)
         now = utc_now()
-        exp = _as_utc(ask.expires_at)
+        env = session.get(DecisionEnvelope, ask.id)
+        exp = _as_utc(env.expires_at) if env is not None else None
         if ask.status == "open" and exp is not None and exp <= now:
             updated = session.execute(
                 update(ApprovalRequest)
@@ -1087,11 +1107,12 @@ def resolve_decision(
             raise ApprovalConflictError(
                 f"APPROVAL_CONFLICT: decision request {code} is {ask.status}, not open"
             )
+        payload_hash = env.payload_sha256 if env is not None else None
         if expected_payload_sha256 is not None and (
-            not ask.payload_sha256 or expected_payload_sha256.strip() != ask.payload_sha256
+            not payload_hash or expected_payload_sha256.strip() != payload_hash
         ):
             raise StaleDecisionError(f"STALE_DECISION: payload_sha256 mismatch for {code}")
-        options = _parse_options(ask.options_json)
+        options = _parse_options(env.options_json if env is not None else None)
         if options:
             option_ids = {opt["id"] for opt in options}
             if chosen not in option_ids:
@@ -1100,7 +1121,6 @@ def resolve_decision(
                 )
         decided_iso = now.isoformat()
         actor = principal.describe()
-        payload_hash = ask.payload_sha256
         decision = insert_coded_row_in_session(
             session,
             lambda: _next_code(session, ApprovalDecision, "DEC"),
@@ -1110,16 +1130,6 @@ def resolve_decision(
                 chosen=chosen,
                 reasoning=reasoning,
                 decided_at=now,
-                payload_sha256=payload_hash,
-                receipt_sha256=compute_receipt_sha256(
-                    code=code,
-                    decision_code=dcode,
-                    payload_sha256=payload_hash,
-                    chosen=chosen,
-                    status=status,
-                    resolved_by=actor,
-                    decided_at=decided_iso,
-                ),
                 metadata_json=json.dumps(
                     {
                         "resolved_by": actor,
@@ -1134,7 +1144,22 @@ def resolve_decision(
             ),
         )
         decision_code = decision.code
-        receipt_sha256 = decision.receipt_sha256
+        receipt_sha256 = compute_receipt_sha256(
+            code=code,
+            decision_code=decision_code,
+            payload_sha256=payload_hash,
+            chosen=chosen,
+            status=status,
+            resolved_by=actor,
+            decided_at=decided_iso,
+        )
+        session.add(
+            DecisionReceipt(
+                approval_decision_id=decision.id,
+                payload_sha256=payload_hash,
+                receipt_sha256=receipt_sha256,
+            )
+        )
         # Atomic compare-and-swap: only one concurrent resolver can move the row out of open.
         cas = session.execute(
             update(ApprovalRequest)
@@ -1239,7 +1264,8 @@ def get_decision(code: str) -> dict | None:
         ask = session.query(ApprovalRequest).filter(ApprovalRequest.code == code).one_or_none()
         if ask is None:
             return None
-        exp = _as_utc(ask.expires_at)
+        env = session.get(DecisionEnvelope, ask.id)
+        exp = _as_utc(env.expires_at) if env is not None else None
         if ask.status == "open" and exp is not None and exp <= now:
             updated = session.execute(
                 update(ApprovalRequest)
@@ -1267,7 +1293,8 @@ def get_decision(code: str) -> dict | None:
                 chosen = dec.chosen
                 reasoning = dec.reasoning
                 decision_code = dec.code
-                receipt_sha256 = dec.receipt_sha256
+                rec = session.get(DecisionReceipt, dec.id)
+                receipt_sha256 = rec.receipt_sha256 if rec is not None else None
                 dec_utc = _as_utc(dec.decided_at)
                 decided_at = dec_utc.isoformat() if dec_utc is not None else None
         routing = session.get(ApprovalRouting, ask.id)
@@ -1286,9 +1313,9 @@ def get_decision(code: str) -> dict | None:
             "chosen": chosen,
             "reasoning": reasoning,
             "decision": decision_code,
-            "payload_sha256": ask.payload_sha256,
+            "payload_sha256": env.payload_sha256 if env is not None else None,
             "receipt_sha256": receipt_sha256,
-            "options": _parse_options(ask.options_json),
+            "options": _parse_options(env.options_json if env is not None else None),
             "expires_at": exp.isoformat() if exp else None,
             "decided_at": decided_at,
             "workspace_id": ask.workspace_id,
@@ -1305,6 +1332,8 @@ def verify_decision_receipt(code: str) -> dict[str, Any]:
         ask = session.query(ApprovalRequest).filter(ApprovalRequest.code == code).one_or_none()
         if ask is None:
             raise ValueError(f"unknown decision request: {code}")
+        env = session.get(DecisionEnvelope, ask.id)
+        ask_payload_sha = env.payload_sha256 if env is not None else None
         if ask.decision_id is None:
             return {
                 "valid": False,
@@ -1322,6 +1351,9 @@ def verify_decision_receipt(code: str) -> dict[str, Any]:
                 "audit_verified": audit.verify_chain() is None,
                 "problems": ["recorded decision row is missing"],
             }
+        rec = session.get(DecisionReceipt, dec.id)
+        rec_payload_sha = rec.payload_sha256 if rec is not None else None
+        rec_sha = rec.receipt_sha256 if rec is not None else None
         meta = _approval_metadata(dec.metadata_json)
         resolved_by = str(meta.get("resolved_by") or "")
         dec_utc = _as_utc(dec.decided_at)
@@ -1331,17 +1363,17 @@ def verify_decision_receipt(code: str) -> dict[str, Any]:
         expected = compute_receipt_sha256(
             code=ask.code,
             decision_code=dec.code,
-            payload_sha256=dec.payload_sha256 or ask.payload_sha256,
+            payload_sha256=rec_payload_sha or ask_payload_sha,
             chosen=dec.chosen,
             status=ask.status if ask.status != CONSUMED_STATUS else "resolved",
             resolved_by=resolved_by,
             decided_at=decided_at_iso,
         )
-        if not dec.receipt_sha256:
+        if not rec_sha:
             problems.append("stored receipt_sha256 is missing")
-        elif dec.receipt_sha256 != expected:
+        elif rec_sha != expected:
             problems.append("stored receipt_sha256 does not match recomputed digest")
-        if ask.payload_sha256 and dec.payload_sha256 and ask.payload_sha256 != dec.payload_sha256:
+        if ask_payload_sha and rec_payload_sha and ask_payload_sha != rec_payload_sha:
             problems.append("decision payload_sha256 differs from request payload_sha256")
         audit_ok = audit.verify_chain() is None
         if not audit_ok:
@@ -1353,8 +1385,8 @@ def verify_decision_receipt(code: str) -> dict[str, Any]:
             "status": ask.status,
             "chosen": dec.chosen,
             "resolved_by": resolved_by,
-            "payload_sha256": ask.payload_sha256,
-            "receipt_sha256": dec.receipt_sha256,
+            "payload_sha256": ask_payload_sha,
+            "receipt_sha256": rec_sha,
             "recomputed_receipt_sha256": expected,
             "audit_verified": audit_ok,
             "problems": problems,

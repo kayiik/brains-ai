@@ -5,7 +5,9 @@ from __future__ import annotations
 import sqlite3
 
 
-def _add_column_if_missing(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+def _add_column_if_missing(
+    conn: sqlite3.Connection, table: str, column: str, definition: str
+) -> None:
     cols = {row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')}
     if column not in cols:
         conn.execute(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {definition}')
@@ -15,18 +17,28 @@ def upgrade(conn: sqlite3.Connection) -> None:
     _add_column_if_missing(conn, "api_credentials", "scopes_json", "TEXT")
     _add_column_if_missing(conn, "api_credentials", "session_id", "VARCHAR(32)")
 
-    _add_column_if_missing(conn, "approval_requests", "options_json", "TEXT")
-    _add_column_if_missing(conn, "approval_requests", "payload_sha256", "VARCHAR(64)")
-    _add_column_if_missing(conn, "approval_requests", "expires_at", "DATETIME")
-    _add_column_if_missing(conn, "approval_requests", "reuse_key", "VARCHAR(64)")
-    _add_column_if_missing(conn, "approval_requests", "policy_rule_id", "INTEGER")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS decision_envelopes (
+            approval_request_id INTEGER NOT NULL PRIMARY KEY REFERENCES approval_requests(id),
+            options_json TEXT,
+            payload_sha256 VARCHAR(64),
+            expires_at DATETIME,
+            reuse_key VARCHAR(64),
+            policy_rule_id INTEGER
+        )
+    """)
     conn.execute(
-        "CREATE INDEX IF NOT EXISTS ix_approval_requests_payload_sha256 "
-        "ON approval_requests (payload_sha256)"
+        "CREATE INDEX IF NOT EXISTS ix_decision_envelopes_payload_sha256 "
+        "ON decision_envelopes (payload_sha256)"
     )
 
-    _add_column_if_missing(conn, "approval_decisions", "payload_sha256", "VARCHAR(64)")
-    _add_column_if_missing(conn, "approval_decisions", "receipt_sha256", "VARCHAR(64)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS decision_receipts (
+            approval_decision_id INTEGER NOT NULL PRIMARY KEY REFERENCES approval_decisions(id),
+            payload_sha256 VARCHAR(64),
+            receipt_sha256 VARCHAR(64)
+        )
+    """)
 
     conn.execute("""
         CREATE TABLE IF NOT EXISTS decision_policies (

@@ -364,7 +364,7 @@ Proposal codes fit 39 bytes. Mutation `version` is an integer 1–2147483647 and
 Coordination MCP registration uses strict integer validation, including optional `version`
 and list `limit`, so JSON `true` cannot be coerced to revision/version `1` before dispatch.
 This validation and the transport identity fix preserve public tool signatures and wire
-schemas; the separate addition of `mailbox_wait` brings current main to 89 tools.
+schemas; the additions of `mailbox_wait` and `wait_decision` bring current main to 90 tools.
 Objective, context, and evidence expectations each fit 32768 bytes, and the **whole stored
 canonical specification**, including defaults, deadline and recorded tools, must fit that
 same 32 KiB cap. Canonicalization sorts participants by Session ID and JSON keys, uses

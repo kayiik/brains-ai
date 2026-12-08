@@ -470,9 +470,7 @@ def delete_decision_policy(
     policy_id: int,
     principal: Principal = Depends(require_operator_principal),
 ) -> dict:
-    existing = next(
-        (r for r in decision_policy_ctl.list_policies() if r["id"] == policy_id), None
-    )
+    existing = next((r for r in decision_policy_ctl.list_policies() if r["id"] == policy_id), None)
     if existing is None:
         raise policy.not_found("decision_policy", policy_id)
     policy.require_capability(
@@ -556,7 +554,9 @@ def create_incoming_request(
             raise policy.forbidden("scoped credential cannot create requests in another org")
         target_org_id = principal.scoped_org_id
     elif target_org_id is not None:
-        policy.require_capability(principal, CAP_ORG_WRITE, target_org_id, entity="org", ref=target_org_id)
+        policy.require_capability(
+            principal, CAP_ORG_WRITE, target_org_id, entity="org", ref=target_org_id
+        )
 
     idem = idempotency_key_header or body.idempotency_key
     try:
@@ -589,7 +589,9 @@ def list_incoming_requests(
     principal: Principal = Depends(require_scoped_principal(SCOPE_REQUESTS_READ)),
 ) -> dict:
     org_filter = (
-        principal.scoped_org_id if (principal.is_integration or principal.is_agent_session) else None
+        principal.scoped_org_id
+        if (principal.is_integration or principal.is_agent_session)
+        else None
     )
     rows = requests_ctl.list_requests(org_id=org_filter, status=status)
     visible_orgs = principal.visible_org_ids()
@@ -611,7 +613,9 @@ def get_incoming_request(
         if principal.scoped_org_id != row["org_id"]:
             raise policy.not_found("request", code)
     else:
-        policy.require_capability(principal, CAP_ORG_READ, row["org_id"], entity="request", ref=code)
+        policy.require_capability(
+            principal, CAP_ORG_READ, row["org_id"], entity="request", ref=code
+        )
     return row
 
 
@@ -684,7 +688,9 @@ def enrol_thin_machine(
     principal: Principal = Depends(require_operator_principal),
 ) -> dict:
     if body.org_id is not None:
-        policy.require_capability(principal, CAP_ORG_WRITE, body.org_id, entity="org", ref=body.org_id)
+        policy.require_capability(
+            principal, CAP_ORG_WRITE, body.org_id, entity="org", ref=body.org_id
+        )
     try:
         return thin_daemon_ctl.enrol_machine(
             machine_id=body.machine_id,

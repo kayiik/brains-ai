@@ -533,12 +533,28 @@ other human-owned work.
 Running-agent message delivery and Runtime process stop are withdrawn. Use harness-native
 interaction outside Brains and record only what can be truthfully observed.
 
+### One-container box deployment (`deploy/box/compose.box.yml`)
+
+For remote access from multiple machines or mobile approvers, run the supported single-container
+Compose topology in `deploy/box/compose.box.yml` behind `deploy/box/Caddyfile`:
+
+1. Copy `deploy/box/.env.example` to `deploy/box/.env` and set `BRAINS_API_KEY`,
+   `BRAINS_DOMAIN`, and `BRAINS_PUBLIC_URL`.
+2. Start the box: `docker compose -f deploy/box/compose.box.yml up -d --build`.
+3. Verify end-to-end persistence, HTTPS routing, scoped credentials, container restart
+   recovery, and audit chain integrity with:
+   `python scripts/verify_decision_journey_compose.py`.
+
+All state lives in SQLite on the named `brains-data:/data` volume with no external
+database, cache, or identity broker required. See [v2.0.0a1 release notes](releases/v2.0.0a1.md)
+for the upgrade procedure from `0.0.1`.
+
 ### Local assignment inspection and recovery
 
 This branch exposes local assignments through CLI and seven MCP tools, plus human
 creation, inspection and cancellation in the existing Workspace Work tab and protected
-operator HTTP family. The current-main MCP count stays 89; the website's pinned 1.5
-release count stays 74. These are unreleased local controls, not remote execution.
+operator HTTP family. With `wait_decision`, current-main MCP has 90 tools; the website's
+pinned 1.5 release count stays 74.
 
 Read the assignment directly; generic queue health is not assignment reconciliation:
 
@@ -630,8 +646,8 @@ dissent are visible. Neither cancellation nor expiry unblinds a never-closed ver
 After a stale-fence refusal or lost response, read before retrying with current `version`
 and `expected_revision`. Coordination MCP integer arguments are strict: JSON `true` is
 rejected, not coerced to version or revision `1`; optional `version` and list `limit` also
-reject booleans. This fix changes neither public signatures nor wire schemas nor the
-89-tool count. Scope replacement is requester-only, uses a new creation key and
+reject booleans. This fix changes neither public signatures nor wire schemas.
+Scope replacement is requester-only, uses a new creation key and
 complete input specification, cancels the old version at revision r+1, and creates the new
 version at r+2. Other members acknowledge again; no contribution carries forward. Completed,
 cancelled and expired versions cannot be replaced. Historical get retains the old version's
