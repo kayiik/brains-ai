@@ -80,6 +80,9 @@ jobs:
       - name: Verify tag matches package version
         run: python scripts/check_release_version.py "$GITHUB_REF_NAME"
 
+      - name: Verify independent non-author release verdict
+        run: python scripts/check_release_verdict.py "$GITHUB_REF_NAME"
+
       - name: Download exact qualified dist artifacts from CI
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "id": "io.github.kayiik/brains-ai-acp-launcher",
+  "name": "Brains AI ACP Launcher",
+  "version": "2.0.0a1",
+  "repository": "https://github.com/kayiik/brains-ai",
+  "package": {
+    "ecosystem": "pypi",
+    "name": "brains-ai",
+    "version": "2.0.0a1",
+    "entry_point_group": "brains.plugins.launcher",
+    "entry_point_name": "acp"
+  },
+  "protocol": {
+    "name": "agent-client-protocol",
+    "version": 1,
+    "transport": "stdio-jsonrpc-2.0",
+    "client_capabilities": {
+      "permissions": true,
+      "decision_records": true,
+      "policy_before_prompt": true,
+      "host_secret_scrubbing": true,
+      "per_task_worktree_isolation": true
+    }
+  }
+}

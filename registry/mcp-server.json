@@ -1,0 +1,43 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.kayiik/brains-ai",
+  "description": "Local-first control plane and governed decision coordination layer for AI coding agents.",
+  "status": "active",
+  "repository": {
+    "url": "https://github.com/kayiik/brains-ai",
+    "source": "github"
+  },
+  "version": "2.0.0a1",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "brains-ai",
+      "version": "2.0.0a1",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:9877/mcp"
+      },
+      "runtimeHint": "uvx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "BRAINS_API_KEY",
+          "description": "Bearer credential protecting HTTP API and Streamable HTTP MCP endpoints.",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "BRAINS_PUBLIC_URL",
+          "description": "Optional public HTTPS URL when hosted behind Caddy.",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}
