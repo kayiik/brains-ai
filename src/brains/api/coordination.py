@@ -263,6 +263,18 @@ def _scope_sessions(principal: Principal, rows: list[dict]) -> list[dict]:
 # --------------------------------------------------------------------------- #
 
 
+@router.get("/plugins")
+def list_loaded_plugins(
+    kind: str | None = None,
+    principal: Principal = Depends(require_operator_principal),
+) -> dict:
+    from brains.plugins import PLUGIN_GROUPS, list_plugins
+
+    if kind is not None and kind not in PLUGIN_GROUPS:
+        raise _bad_request(ValueError(f"unknown plugin kind: {kind}"))
+    return {"plugins": list_plugins(kind)}
+
+
 @router.get("/asks")
 def list_asks(
     limit: int | None = None,
