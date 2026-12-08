@@ -213,7 +213,8 @@ def notify_ask(
                 msg["To"] = str(owner)
                 msg["Subject"] = f"[brains ASK {safe_code}] {short_title}"
                 msg["Message-ID"] = make_msgid(domain="brains.local")
-                msg.set_content(f"ASK {safe_code}: {short_title}\n\nhttp://127.0.0.1:8787/app\n")
+                base_url = (settings.public_url or "http://127.0.0.1:8787").rstrip("/")
+                msg.set_content(f"ASK {safe_code}: {short_title}\n\n{base_url}/app\n")
                 # No outward attempt if its local attribution cannot be recorded.
                 record("attempted")
                 result.update(status="attempted", attempted=True)

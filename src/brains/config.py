@@ -249,6 +249,19 @@ class Settings(BaseSettings):
     )
 
     db_url: str = Field(default=DEFAULT_DB_URL)
+    # Optional public HTTPS base URL when hosted behind a reverse proxy (e.g.
+    # https://brains.example.com). Defaults to empty (loopback-first).
+    public_url: str = Field(default="")
+
+    @field_validator("public_url", mode="after")
+    @classmethod
+    def _validate_public_url(cls, value: str) -> str:
+        cleaned = (value or "").strip().rstrip("/")
+        if not cleaned:
+            return ""
+        if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+            raise ValueError("public_url must start with https:// or http://")
+        return cleaned
 
     # SQLite foreign-key enforcement is OFF by default because existing
     # stores can still hold violations from before the integrity work
