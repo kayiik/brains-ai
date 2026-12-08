@@ -47,6 +47,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run one deterministic pytest shard.")
     parser.add_argument("--shard-index", type=int, required=True)
     parser.add_argument("--shard-total", type=int, required=True)
+    parser.add_argument(
+        "--print-files",
+        action="store_true",
+        help="Print selected test file paths one per line instead of running pytest.",
+    )
     parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
 
@@ -64,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     rel_paths = [p.relative_to(ROOT).as_posix() for p in selected]
+    if args.print_files:
+        for rel in rel_paths:
+            print(rel)
+        return 0
+
     print(
         f"pytest-shard {args.shard_index}/{args.shard_total}: "
         f"{len(rel_paths)}/{len(files)} test files"

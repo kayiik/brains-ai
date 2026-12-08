@@ -55,8 +55,22 @@ def pre_operator_template(tmp_path_factory):
 
     factory = sessionmaker(bind=engine)
     previous = MetaData()
+    post_155_tables = {
+        "decision_envelopes",
+        "decision_receipts",
+        "decision_policies",
+        "incoming_requests",
+        "enrolled_machines",
+        "session_turn_states",
+    }
     for table in Base.metadata.sorted_tables:
+        if table.name in post_155_tables:
+            continue
         historical = table.to_metadata(previous)
+        if table.name == "api_credentials":
+            for col_name in ("scopes_json", "session_id"):
+                if col_name in historical.c:
+                    historical._columns.remove(historical.c[col_name])
         if table.name in PARENTS:
             historical._columns.remove(historical.c.creator_kind)
             historical.c.creator_session_id.nullable = False
@@ -446,10 +460,10 @@ def test_runner_failed_upgrade_retry_and_ledger_replay(old_db, monkeypatch):
             "SELECT status, attempts FROM schema_versions WHERE version=?", (MIGRATION,)
         ).fetchone() == ("failed", 1)
         migrations.reset_migration_cache()
-        assert migrations.run_migrations().executed == [MIGRATION]
+        assert migrations.run_migrations().executed[0] == MIGRATION
         assert (
             old_db.execute(
-                "SELECT * FROM schema_versions WHERE version != ? ORDER BY id", (MIGRATION,)
+                "SELECT * FROM schema_versions WHERE version < ? ORDER BY id", (MIGRATION,)
             ).fetchall()
             == ledger
         )  # Includes immutable 154/155 checksums.

@@ -158,13 +158,17 @@ jobs:
         run: uv run python scripts/check_junit_nonzero.py reports/acceptance-${{ matrix.python }}.xml
 
       - name: Unit + integration tests (shard ${{ matrix.shard }}/4)
-        run: >
-          uv run python scripts/run_pytest_shard.py
-          --shard-index ${{ matrix.shard }}
-          --shard-total 4
-          --
-          -q --maxfail=20
-          --junitxml=reports/pytest-${{ matrix.python }}-shard${{ matrix.shard }}.xml
+        run: |
+          set -euo pipefail
+          mapfile -t shard_files < <(
+            uv run python scripts/run_pytest_shard.py \
+              --print-files \
+              --shard-index ${{ matrix.shard }} \
+              --shard-total 4
+          )
+          uv run python -m pytest -q --maxfail=20 \
+            --junitxml=reports/pytest-${{ matrix.python }}-shard${{ matrix.shard }}.xml \
+            "${shard_files[@]}"
 
       - name: Prove non-zero unit and integration tests executed
         run: >
