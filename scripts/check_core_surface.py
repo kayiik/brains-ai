@@ -14,7 +14,7 @@ import sys
 import tempfile
 import tomllib
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 import yaml
@@ -547,8 +547,8 @@ def _wire_inventory() -> dict[str, object]:
                             home,
                             context,
                             verified_version=OPENCODE_SUPPORTED_VERSION,
-                            interpreter=Path("/surface/python"),
-                            state_dir=Path("/surface/state"),
+                            interpreter=PurePosixPath("/surface/python"),
+                            state_dir=PurePosixPath("/surface/state"),
                         )
                         tool_report = {
                             "mcp": _wire_json(adapter, home, context, False),

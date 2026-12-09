@@ -1,6 +1,6 @@
 # MCP surface
 
-Current main exposes 89 tools over the Model Context Protocol, all prefixed `brains_`. The
+Current main exposes 90 tools over the Model Context Protocol, all prefixed `brains_`. The
 registry is filtered against `CORE_MCP_TOOLS` in `src/brains/capabilities.py` at startup.
 Tools outside that allowlist are neither registered nor callable through MCP. Actionable
 Session welcome hints recommend supported tools only.
@@ -13,7 +13,7 @@ The unreleased operator work foundation adds ten protected native HTTP endpoints
 controls in the existing Workspace Work tab, without adding MCP tools or changing these
 agent signatures. Human authoring is distinct from Session acceptance and reporting;
 see the [operator HTTP family](GUIDE.md#operator-work-http-family). Cross-process
-events and replay recovery operate over WebSocket and SSE with scope containment ([#42](https://github.com/kayiik/brains-ai/issues/42)).
+events and replay recovery operate over WebSocket and SSE with scope containment.
 
 ## Connecting
 
@@ -315,9 +315,9 @@ is provided. See [Guide](GUIDE.md#operator-work-http-family) for paths and bodie
 These seven core/lean tools use the `brains_` prefix. CLI/MCP expose local protocol state;
 the separate operator HTTP/browser surface adds human creation, observation, cancellation
 and phase advancement. Neither provides worker launch or a readiness guarantee. This is
-partial local scope for [#38](https://github.com/kayiik/brains-ai/issues/38), not delivery
-of worker panels or multi-day checkout management. Assignment state remains the separate
-local foundation of [#36](https://github.com/kayiik/brains-ai/issues/36).
+local peer-deliberation state, not delivery
+of worker panels or multi-day checkout management. Assignment state remains a separate
+local foundation.
 
 | Core tool name | Required arguments | Purpose / optional arguments |
 |---|---|---|
@@ -364,7 +364,7 @@ Proposal codes fit 39 bytes. Mutation `version` is an integer 1–2147483647 and
 Coordination MCP registration uses strict integer validation, including optional `version`
 and list `limit`, so JSON `true` cannot be coerced to revision/version `1` before dispatch.
 This validation and the transport identity fix preserve public tool signatures and wire
-schemas; the separate addition of `mailbox_wait` brings current main to 89 tools.
+schemas; the additions of `mailbox_wait` and `wait_decision` bring current main to 90 tools.
 Objective, context, and evidence expectations each fit 32768 bytes, and the **whole stored
 canonical specification**, including defaults, deadline and recorded tools, must fit that
 same 32 KiB cap. Canonicalization sorts participants by Session ID and JSON keys, uses
@@ -667,10 +667,11 @@ not make its content immutable or versioned.
 
 | Tool | Purpose |
 |---|---|
-| `file_decision_request` | Ask a human and keep working |
-| `resolve_decision` | Answer. The Session that filed it may not resolve it |
+| `file_decision_request` | Ask a human (or evaluate policy-before-prompt / reuse prior identical decision) with typed options, `payload_sha256`, and optional TTL |
+| `resolve_decision` | Answer with atomic CAS, `expected_payload_sha256` verification, and receipt digest. The Session that filed it may not resolve it |
+| `wait_decision` | Durably wait for a Decision Record over SQLite and resume after an external or operator answer (survives process restarts) |
 | `route_decision` / `escalate_decision` | Assign or raise |
-| `list_open_decisions` | What is waiting |
+| `list_open_decisions` | What is waiting (failing closed on expired asks) |
 
 `file_decision_request(workspace_path, title, body="", proposed_answer=None,
 session_id=None)` files a durable ASK. The owner may enable one courtesy email per newly

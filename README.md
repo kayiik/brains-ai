@@ -51,24 +51,40 @@ New here? Start with the [guide](docs/GUIDE.md).
 - **Communication** — durable mailboxes between agent Sessions, proof-bound waiting for
   unread mail, and peer help requests whose answers must carry evidence
 - **Knowledge** — recorded findings, scoped and searchable, so they are not re-derived
-- **Human authority** — asks and approvals that fail closed where a person is required,
-  with optional, default-off email notifications to the configured owner
+- **Human authority & Decision Records** — asks and approvals with typed options,
+  canonical `payload_sha256` binding, atomic CAS (`409 STALE_DECISION` /
+  `409 APPROVAL_CONFLICT`), fail-closed expiry, prior-decision reuse, verifiable receipts
+  (`/v1/asks/{code}/receipt`), durable restart-resilient `wait_decision`, per-tool
+  policy-before-prompt (`/v1/decision-policies`), and optional owner-approved email
+  notifications
+- **Scoped integration credentials** — revocable least-privilege keys (`asks:read`,
+  `asks:answer`, `requests:create`, `requests:read`) plus `agent_session` keys that can
+  never answer asks
+- **Incoming requests, machine daemon, and ACP launcher** — idempotent `/v1/requests`
+  with evidence-bearing results, thin machine enrolment/heartbeats/bounded attach with
+  teardown guards (`409 ACTIVE_TURN_IN_PROGRESS` / `409 PENDING_APPROVAL`), optional
+  per-task git worktree isolation, and a generic Agent Client Protocol launcher plugin
+  that scrubs host secrets and routes native permission requests through Decision Records
+- **Plugin kernel & one-container box** — `importlib.metadata` entry points across
+  harness, channel, retrieval, and launcher plugins (`GET /v1/plugins`), plus a single
+  SQLite + Caddy HTTPS Compose stack (`deploy/box/compose.box.yml`) with configurable
+  `BRAINS_PUBLIC_URL`
 - **Evidence** — a hash-chained audit log you can recompute, and the decision behind every
   outward effect
 - **Operations** — readiness, backup, restore, and rollback over SQLite
 
-Four harnesses are supported: `claude-code`, `copilot-cli`, `codex`, and `opencode`.
+Four built-in harnesses are shipped as swappable entry-point plugins: `claude-code`,
+`copilot-cli`, `codex`, and `opencode`.
 
-Current-main documentation covers 89 MCP tools. This branch also provides ten protected
-operator HTTP endpoints for local assignment and peer-deliberation controls in the
-existing Workspace Work tab. Human writes use browser-cookie authentication; agents
-accept work and submit evidence through CLI/MCP. See the [operator work guide](docs/GUIDE.md#operator-work-in-the-browser).
-This is an unreleased local foundation for part of [#42](https://github.com/kayiik/brains-ai/issues/42),
-not completion of cross-process events/replay or transport comparison. Remote runners
-in [#36](https://github.com/kayiik/brains-ai/issues/36) and specialist workers in
-[#38](https://github.com/kayiik/brains-ai/issues/38) remain deferred to
-[#37](https://github.com/kayiik/brains-ai/issues/37) planning. The website reflects the
-committed public site and shows no published stable release until one exists.
+Brains `2.0.0a1` exposes 90 MCP tools (including `wait_decision`), protected operator
+work endpoints in the Workspace Work tab, scoped `/v1/asks*` and `/v1/requests*` APIs,
+and thin machine daemon / ACP launcher surfaces (delivering
+[#7](https://github.com/kayiik/brains-ai/issues/7) and contracts
+[#1](https://github.com/kayiik/brains-ai/issues/1)–[#4](https://github.com/kayiik/brains-ai/issues/4)).
+See the [v2.0.0a1 release notes](docs/releases/v2.0.0a1.md) for highlights and the
+upgrade path from `0.0.1`, and the
+[operator work guide](docs/GUIDE.md#operator-work-in-the-browser). The website reflects
+the committed public site and shows no published stable release until one exists.
 
 Model routing, semantic retrieval, and chat bridges are not supported today. The
 [product brief](docs/product/PRODUCT_BRIEF.md) distinguishes planned direction from
@@ -84,8 +100,9 @@ status; these are not duplicated in Markdown backlogs or external copies. See
 ## Documentation
 
 - [Website and release history](https://kayiik.github.io/brains-ai/) - published release overview
-- [Using Brains](docs/GUIDE.md) — the model, and two coordination walkthroughs
-- [MCP surface](docs/MCP.md) — the 89 current-main tools agents can call
+- [v2.0.0a1 release notes](docs/releases/v2.0.0a1.md) — highlights, demo, and upgrade guide from `0.0.1`
+- [Using Brains](docs/GUIDE.md) — the model, and coordination walkthroughs
+- [MCP surface](docs/MCP.md) — the 90 MCP tools agents can call
 - [Product brief](docs/product/PRODUCT_BRIEF.md) — what is in scope, and what is not
 - [Architecture](docs/ARCHITECTURE.md) — how the pieces fit together
 - [Operations](docs/OPERATIONS.md) — running the service, state, and recovery

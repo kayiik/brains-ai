@@ -25,7 +25,7 @@ name: ci
 on:
   workflow_dispatch:
   push:
-    branches: [main, staging]
+    branches: [main]
   pull_request:
     branches: [main, staging]
 
@@ -44,13 +44,13 @@ jobs:
     name: documentation + traceability contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: astral-sh/setup-uv@v3
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
         with:
           enable-cache: true
       - name: Set up Python
@@ -83,8 +83,8 @@ jobs:
     name: ruff lint + format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
         with:
           enable-cache: true
       - name: Set up Python
@@ -100,8 +100,8 @@ jobs:
     name: mypy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
         with:
           enable-cache: true
       - name: Set up Python
@@ -114,20 +114,21 @@ jobs:
         run: uv run mypy
 
   test:
-    name: pytest (py${{ matrix.python }})
+    name: pytest (py${{ matrix.python }}, shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python: ["3.11", "3.12"]
+        shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: astral-sh/setup-uv@v3
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
         with:
           enable-cache: true
       - name: Set up Python ${{ matrix.python }}
@@ -144,48 +145,52 @@ jobs:
         working-directory: frontend
         run: npm ci --ignore-scripts
 
-      # The AC-mapped acceptance contracts run first so a product-promise
-      # regression is attributable without reading the whole suite log.
+      # The AC-mapped acceptance contracts run first on shard 1 so a
+      # product-promise regression is attributable immediately.
       - name: Brains acceptance tests
+        if: matrix.shard == 1
         run: >
           uv run python -m pytest -q -m acceptance
           --junitxml=reports/acceptance-${{ matrix.python }}.xml
 
-      - name: Unit + integration tests
+      - name: Prove non-zero acceptance tests executed
+        if: matrix.shard == 1
+        run: uv run python scripts/check_junit_nonzero.py reports/acceptance-${{ matrix.python }}.xml
+
+      - name: Unit + integration tests (shard ${{ matrix.shard }}/4)
+        run: |
+          set -euo pipefail
+          mapfile -t shard_files < <(
+            uv run python scripts/run_pytest_shard.py \
+              --print-files \
+              --shard-index ${{ matrix.shard }} \
+              --shard-total 4
+          )
+          uv run python -m pytest -q --maxfail=20 \
+            --junitxml=reports/pytest-${{ matrix.python }}-shard${{ matrix.shard }}.xml \
+            "${shard_files[@]}"
+
+      - name: Prove non-zero unit and integration tests executed
         run: >
-          uv run python -m pytest -q --maxfail=20
-          --junitxml=reports/pytest-${{ matrix.python }}.xml
-          --cov=brains
-          --cov-report=xml:coverage.xml
-          --cov-report=term-missing:skip-covered
+          uv run python scripts/check_junit_nonzero.py
+          reports/pytest-${{ matrix.python }}-shard${{ matrix.shard }}.xml
 
       - name: Upload test diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: pytest-reports-${{ matrix.python }}
+          name: pytest-reports-${{ matrix.python }}-shard${{ matrix.shard }}
           path: |
             reports/
-            coverage.xml
           retention-days: 7
           if-no-files-found: ignore
-
-      - name: Upload coverage to Codecov
-        if: matrix.python == '3.12'
-        uses: codecov/codecov-action@v4
-        with:
-          files: ./coverage.xml
-          flags: unittests
-          name: brains-py3.12
-          fail_ci_if_error: false
-          # Public repo — tokenless upload supported. Add CODECOV_TOKEN later if needed.
 
   migrations:
     name: migration + baseline contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
         with:
           enable-cache: true
       - name: Set up Python
@@ -234,7 +239,7 @@ jobs:
 
       - name: Upload migration diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: migration-reports
           path: |
@@ -247,13 +252,13 @@ jobs:
     name: SPA typecheck + build + bundle contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
@@ -285,7 +290,7 @@ jobs:
 
       - name: Upload rebuilt bundle
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spa-rebuilt-bundle
           path: frontend/.bundle-check/
@@ -301,11 +306,11 @@ jobs:
       artifact-id: ${{ steps.package-artifact.outputs.artifact-id }}
       artifact-digest: ${{ steps.package-artifact.outputs.artifact-digest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
         with:
           enable-cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: npm
@@ -363,220 +368,18 @@ jobs:
       - name: Distribution ships the runtime data files
         run: python scripts/check_distribution.py
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: package-artifact
         with:
           name: dist
           path: dist/
           retention-days: 7
 
-  native-installation-probe:
-    name: native package/wire probe (${{ matrix.host.manager }}, py${{ matrix.python }}, ${{ matrix.adapter }})
-    needs: [package]
-    strategy:
-      fail-fast: false
-      matrix:
-        host:
-          - os: windows-2022
-            manager: task-scheduler
-          - os: macos-14
-            manager: launchd
-          - os: ubuntu-24.04
-            manager: systemd-user
-        python: ["3.11", "3.12"]
-        adapter: [copilot-cli, claude-code, codex, opencode]
-        transport: [streamable-http]
-    runs-on: ${{ matrix.host.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - uses: actions/setup-node@v4
-        if: matrix.adapter == 'opencode'
-        with:
-          node-version: "22"
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: ${{ runner.temp }}/native-dist
-      - name: Provision pinned supported OpenCode
-        if: matrix.adapter == 'opencode'
-        run: npm install --global opencode-ai@1.18.25
-      - name: Install the exact wheel into a fresh private environment
-        id: native-environment
-        shell: bash
-        env:
-          EXPECTED_MANIFEST_SHA256: ${{ needs.package.outputs.manifest-sha256 }}
-        run: |
-          set -euo pipefail
-          # RUNNER_TEMP is a drive-letter path on Windows that MSYS file tools
-          # cannot resolve, and sha256sum does not exist on macOS. Normalise the
-          # directory for bash and let Python own the digest so one script is
-          # correct on all three supported hosts.
-          if command -v cygpath >/dev/null 2>&1; then
-            temp_dir="$(cygpath -u "$RUNNER_TEMP")"
-          else
-            temp_dir="$RUNNER_TEMP"
-          fi
-          wheel_count="$(find "$temp_dir/native-dist" -maxdepth 1 -name '*.whl' -type f | wc -l | tr -d ' ')"
-          test "$wheel_count" = 1
-          python - <<'PY'
-          import hashlib
-          import os
-          import pathlib
-
-          dist = pathlib.Path(os.environ["RUNNER_TEMP"]) / "native-dist"
-          manifest = dist / "native-wakeup-package-provenance.json"
-          digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
-          expected = os.environ["EXPECTED_MANIFEST_SHA256"]
-          if digest != expected:
-              raise SystemExit("candidate package provenance does not match the built manifest")
-          PY
-          wheel="$(find "$temp_dir/native-dist" -maxdepth 1 -name '*.whl' -type f -print -quit)"
-          venv="$temp_dir/brains-native-install-${{ matrix.host.manager }}-${{ matrix.python }}-${{ matrix.adapter }}"
-          test ! -e "$venv"
-          python -m venv "$venv"
-          if test -x "$venv/Scripts/python.exe"; then
-            probe_python="$venv/Scripts/python.exe"
-          else
-            probe_python="$venv/bin/python"
-          fi
-          "$probe_python" -m pip install "$wheel"
-          git_executable="$("$probe_python" -c 'import shutil; value=shutil.which("git"); assert value; print(value)')"
-          if test "${{ matrix.adapter }}" = opencode; then
-            export BRAINS_REQUIRED_NATIVE_TOOLS=node,opencode
-          else
-            export BRAINS_REQUIRED_NATIVE_TOOLS=
-          fi
-          tool_paths="$("$probe_python" -c 'import json,os,shutil; names=[n for n in os.environ["BRAINS_REQUIRED_NATIVE_TOOLS"].split(",") if n]; values={n:shutil.which(n) for n in names}; assert all(values.values()); print(json.dumps(values,separators=(",",":")))')"
-          echo "BRAINS_NATIVE_PROBE_PYTHON=$probe_python" >> "$GITHUB_ENV"
-          # Later bash steps consume the normalised path, but the pwsh steps
-          # cannot resolve an MSYS one, so publish the native form as the output.
-          if command -v cygpath >/dev/null 2>&1; then
-            echo "python=$(cygpath -w "$probe_python")" >> "$GITHUB_OUTPUT"
-          else
-            echo "python=$probe_python" >> "$GITHUB_OUTPUT"
-          fi
-          echo "BRAINS_NATIVE_PROBE_WHEEL=$wheel" >> "$GITHUB_ENV"
-          echo "BRAINS_NATIVE_PACKAGE_MANIFEST=$temp_dir/native-dist/native-wakeup-package-provenance.json" >> "$GITHUB_ENV"
-          echo "BRAINS_NATIVE_PROBE_GIT=$git_executable" >> "$GITHUB_ENV"
-          echo "BRAINS_NATIVE_TOOL_PATHS=$tool_paths" >> "$GITHUB_ENV"
-      - name: Probe exact package, native rendering, and selected wire adapter
-        # The original failing call emits allowlisted diagnostics to stderr.
-        # Do not replay commands or print captured output, tracebacks, or locals.
-        id: native-installation
-        shell: bash
-        run: >-
-          "$BRAINS_NATIVE_PROBE_PYTHON" scripts/probe_native_installation.py
-          --candidate "$GITHUB_SHA"
-          --wheel "$BRAINS_NATIVE_PROBE_WHEEL"
-          --package-manifest "$BRAINS_NATIVE_PACKAGE_MANIFEST"
-          --git-executable "$BRAINS_NATIVE_PROBE_GIT"
-          --tool "${{ matrix.adapter }}"
-          --output "$RUNNER_TEMP/native-installation-evidence.json"
-      - name: Verify private native installation evidence before export
-        shell: bash
-        run: >-
-          "$BRAINS_NATIVE_PROBE_PYTHON" scripts/verify_native_evidence.py
-          --kind installation
-          --candidate "$GITHUB_SHA"
-          --manager "${{ matrix.host.manager }}"
-          --python "${{ matrix.python }}"
-          --adapter "${{ matrix.adapter }}"
-          --input "$RUNNER_TEMP/native-installation-evidence.json"
-      - name: Upload sanitized native installation evidence
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-install-${{ matrix.host.manager }}-py${{ matrix.python }}-${{ matrix.adapter }}-${{ github.sha }}
-          path: ${{ runner.temp }}/native-installation-evidence.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Prove Windows managed-binding DPAPI and owner-only DACL
-        # The boundary is adapter-independent, so prove it on every Windows leg
-        # using the environment the candidate wheel was installed into. The bare
-        # runner interpreter cannot import the project's dependencies.
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $python = '${{ steps.native-environment.outputs.python }}'
-          & $python -m pip install pytest
-          if ($LASTEXITCODE -ne 0) { throw 'pytest installation failed' }
-          & $python -m pytest -q tests/test_durable_mailbox_registration.py `
-            -k windows_managed_binding_is_dpapi_protected_and_acl_verified
-          if ($LASTEXITCODE -ne 0) { throw 'Windows managed-binding proof failed' }
-      - name: Prove native Claude wakeup exchange and abrupt-exit recovery
-        id: native-wakeup
-        if: matrix.adapter == 'claude-code' && (runner.os == 'Windows' || runner.os == 'macOS')
-        shell: pwsh
-        run: |
-          $bootstrap = if ($IsWindows) {
-            Join-Path $env:pythonLocation 'python.exe'
-          } else {
-            Join-Path $env:pythonLocation 'bin/python'
-          }
-          $wheel = (Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/native-dist" -Filter '*.whl' | Select-Object -First 1).FullName
-          if (-not $wheel) { throw 'native candidate wheel is absent' }
-          $git = (Resolve-Path -LiteralPath (Get-Command git -CommandType Application | Select-Object -First 1).Source).Path
-          $invocation = Join-Path $env:RUNNER_TEMP ("brains-native-wakeup-" + [guid]::NewGuid())
-          if (Test-Path -LiteralPath $invocation) { throw 'native evidence path already exists' }
-          "NATIVE_WAKEUP_INVOCATION=$invocation" >> $env:GITHUB_ENV
-          & $bootstrap scripts/probe_native_wakeup_recovery.py `
-            --candidate "${{ github.sha }}" `
-            --git-executable $git `
-            --wheel $wheel `
-            --package-manifest "$env:RUNNER_TEMP/native-dist/native-wakeup-package-provenance.json" `
-            --invocation-path $invocation
-          if ($LASTEXITCODE -ne 0) { throw 'native wakeup recovery proof failed' }
-      - name: Verify successful native wakeup evidence for publication
-        id: native-wakeup-evidence
-        if: success() && matrix.adapter == 'claude-code' && (runner.os == 'Windows' || runner.os == 'macOS')
-        shell: pwsh
-        run: |
-          $bootstrap = if ($IsWindows) {
-            Join-Path $env:pythonLocation 'python.exe'
-          } else {
-            Join-Path $env:pythonLocation 'bin/python'
-          }
-          $git = (Resolve-Path -LiteralPath (Get-Command git -CommandType Application | Select-Object -First 1).Source).Path
-          $wheel = (Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/native-dist" -Filter '*.whl' | Select-Object -First 1).FullName
-          $result = Join-Path $env:NATIVE_WAKEUP_INVOCATION 'native-wakeup-recovery.json'
-          & $bootstrap scripts/probe_native_wakeup_recovery.py `
-            --verify-result `
-            --candidate "${{ github.sha }}" `
-            --git-executable $git `
-            --wheel $wheel `
-            --package-manifest "$env:RUNNER_TEMP/native-dist/native-wakeup-package-provenance.json" `
-            --result $result
-          if ($LASTEXITCODE -ne 0) { throw 'native wakeup evidence attestation failed' }
-          $evidence = Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
-          "evidence_path=$result" >> $env:GITHUB_OUTPUT
-          "evidence_digest=$($evidence.provenance_digest)" >> $env:GITHUB_OUTPUT
-      - name: Upload sanitized native wakeup evidence
-        if: success() && matrix.adapter == 'claude-code' && (runner.os == 'Windows' || runner.os == 'macOS')
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-wakeup-${{ matrix.host.manager }}-py${{ matrix.python }}-${{ github.sha }}
-          path: ${{ steps.native-wakeup-evidence.outputs.evidence_path }}
-          if-no-files-found: error
-          retention-days: 7
-
-  claude-wakeup-probe:
-    name: pinned Claude wakeup probe
-    needs: [docs, lint, typecheck]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Prove generated Claude hook discovery and continuation
-        shell: pwsh
-        run: ./scripts/run_docker_claude_wakeup_probe.ps1
-
   privacy:
     name: privacy gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: No personal identifiers
         # The patterns live in a repository secret rather than in this file.
         # Spelling them here would publish the very list they exist to catch:
@@ -610,7 +413,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build runtime image
         run: docker build -t brains-ai:ci .
       - name: Run container + health check
@@ -643,7 +446,7 @@ jobs:
       - name: Capture container logs
         if: failure()
         run: docker logs brains-smoke > docker-smoke.log 2>&1 || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: docker-smoke-logs
@@ -656,15 +459,15 @@ jobs:
 
       - name: Set up QEMU
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
 
       - name: Set up Docker Buildx
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -673,7 +476,7 @@ jobs:
       - name: Build and push candidate multi-arch image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: candidate-build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ./Dockerfile
@@ -683,129 +486,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  opencode-lifecycle-probe:
-    name: pinned OpenCode lifecycle probe
-    needs: [docs, lint, typecheck]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Prove plugin autoload and proof-bound restart lifecycle
-        shell: pwsh
-        run: ./scripts/run_docker_opencode_lifecycle_probe.ps1
-
-  brains-e2e:
-    name: Brains E2E (Playwright)
-    needs: [docs, lint, typecheck, spa]
-    runs-on: ubuntu-latest
-    env:
-      BRAINS_API_KEY: ci-e2e-key
-      BRAINS_E2E_BASE_URL: http://127.0.0.1:8810
-      BRAINS_E2E_KEY: ci-e2e-key
-      BRAINS_PREWARM_INDEX_ON_SESSION: "0"
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v3
-        with:
-          enable-cache: true
-      - name: Set up Python
-        run: uv python install 3.12
-      - name: Install project
-        run: uv sync --extra dev
-
-      - name: Boot ephemeral hub + seed
-        run: |
-          set -euo pipefail
-          export BRAINS_STATE_DIR="$RUNNER_TEMP/brains-e2e-state"
-          export BRAINS_DB_URL="sqlite:///$BRAINS_STATE_DIR/brains.db"
-          mkdir -p "$BRAINS_STATE_DIR"
-          uv run uvicorn brains.main:app --host 127.0.0.1 --port 8810 >hub.log 2>&1 &
-          hub_pid=$!
-          echo "$hub_pid" > hub.pid
-          ready=false
-          for i in $(seq 1 40); do
-            if ! kill -0 "$hub_pid" 2>/dev/null; then
-              echo "::error::hub exited before becoming healthy"
-              cat hub.log
-              exit 1
-            fi
-            if curl -fsS http://127.0.0.1:8810/health >/dev/null; then
-              ready=true
-              break
-            fi
-            sleep 1
-          done
-          if [ "$ready" != "true" ]; then
-            echo "::error::hub did not become healthy"
-            cat hub.log
-            exit 1
-          fi
-          curl -fsS -X POST http://127.0.0.1:8810/v1/orgs \
-            -H "x-api-key: $BRAINS_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d '{"slug":"demo","name":"Demo Org"}' >/dev/null
-
-          uv run python - <<'PY'
-          import os
-          from brains.control.orgs import get_org
-          from brains.control.sessions import register_workspace
-
-          state_dir = os.environ["BRAINS_STATE_DIR"]
-          org = get_org("demo")
-          register_workspace(
-              f"{state_dir}/workspace",
-              slug="e2e-workspace",
-              name="E2E Workspace",
-              org_id=int(org["id"]),
-          )
-          PY
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: tests/e2e/package-lock.json
-      - name: Install e2e deps + browser
-        working-directory: tests/e2e
-        run: |
-          npm ci
-          npm run typecheck
-          npx playwright install --with-deps chromium
-
-      # Blocking: every browser journey contract must pass on the exact
-      # candidate. A remaining browser evidence gap stays an explicit skip in the
-      # spec rather than being hidden by the harness.
-      - name: Run Brains E2E
-        working-directory: tests/e2e
-        run: npx playwright test
-
-      - name: Stop hub
-        if: always()
-        run: kill "$(cat hub.pid)" 2>/dev/null || true
-
-      - name: Upload hub log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: brains-e2e-hub-log
-          path: hub.log
-          retention-days: 7
-          if-no-files-found: ignore
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: brains-e2e-report
-          path: |
-            tests/e2e/playwright-report/
-            tests/e2e/test-results/
-          retention-days: 7
-          if-no-files-found: ignore
-
   gate:
     name: quality gate
-    # One status to require on the branch: it is green only when every gate
-    # above succeeded, and a skipped or cancelled dependency fails it.
+    # Fast blocking PR gate (<5 min). Heavy native OS matrix, harness Docker
+    # probes, and Playwright E2E run in native-matrix.yml on main, tags, and
+    # nightly schedule.
     needs:
       - docs
       - lint
@@ -814,12 +499,8 @@ jobs:
       - migrations
       - spa
       - package
-      - native-installation-probe
-      - claude-wakeup-probe
       - privacy
       - docker-smoke
-      - opencode-lifecycle-probe
-      - brains-e2e
     if: always()
     runs-on: ubuntu-latest
     steps:

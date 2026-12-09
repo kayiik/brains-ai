@@ -4,7 +4,7 @@ build-backend="setuptools.build_meta"
 
 [project]
 name="brains-ai"
-version = "0.0.1"
+version = "2.0.0a1"
 requires-python=">=3.11,<3.13"
 description="Local-first control plane and coordination layer for AI coding agents"
 readme="README.md"
@@ -52,6 +52,21 @@ dev=[
 # Supported service, setup, wiring, coordination and recovery commands use the
 # single canonical executable.
 brains-ai="brains.cli.app:app"
+
+[project.entry-points."brains.plugins.harness"]
+copilot-cli = "brains.plugins.builtins:copilot_cli_harness_plugin"
+claude-code = "brains.plugins.builtins:claude_code_harness_plugin"
+codex = "brains.plugins.builtins:codex_harness_plugin"
+opencode = "brains.plugins.builtins:opencode_harness_plugin"
+
+[project.entry-points."brains.plugins.channel"]
+email = "brains.plugins.builtins:email_channel_plugin"
+
+[project.entry-points."brains.plugins.retrieval"]
+sqlite-fts = "brains.plugins.builtins:sqlite_fts_retrieval_plugin"
+
+[project.entry-points."brains.plugins.launcher"]
+acp = "brains.plugins.builtins:acp_launcher_plugin"
 
 [project.urls]
 Homepage="https://github.com/kayiik/brains-ai"

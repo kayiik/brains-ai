@@ -278,12 +278,13 @@ attempts. `checkout_ref`, `links`, and specification `tool` are inert; acceptanc
 launches a process nor reads, creates, or owns a checkout. No universal process-control
 or containment guarantee follows from the state machine.
 
-Seven CLI/MCP operations expose this foundation within the 89-tool current-main MCP surface.
+Seven CLI/MCP operations expose this foundation within the 90-tool MCP surface.
 The operator adapter adds HTTP create/get/list/cancel and browser components within
 Workspace Work; agent accept/settle and execution retry remain CLI/MCP-only.
 The SPA route inventory is unchanged. [MCP](MCP.md#local-work-assignments) defines the
-public fields. Remote runners and specialist execution remain planned; this local
-foundation does not complete [#36](https://github.com/kayiik/brains-ai/issues/36).
+public fields. Hosted box, idempotent `/v1/requests`, thin machine daemon, and ACP
+launcher surfaces ship in `2.0.0a1` (delivering
+[#1](https://github.com/kayiik/brains-ai/issues/1)–[#4](https://github.com/kayiik/brains-ai/issues/4)).
 
 ### Existing-peer proposal state
 
@@ -349,14 +350,12 @@ or expiry settlement. Requester may cancel after expiry, but acceptance, advance
 submission and replacement are refused. Cancellation changes protocol state only: it
 neither cancels a work assignment nor stops a process nor sends/cancels mail.
 
-Seven core/lean MCP tools and matching CLI commands expose this local part of
-[#38](https://github.com/kayiik/brains-ai/issues/38). With the separate `mailbox_wait`
-addition, current-main MCP has 89 tools.
+Seven core/lean MCP tools and matching CLI commands expose local peer-deliberation state.
+With the `mailbox_wait` and `wait_decision` additions, current-main MCP has 90 tools.
 The operator HTTP adapter and Workspace Work components provide human creation,
 observation, cancellation and phase advancement, with no agent accept/submit endpoints
 or proposal-specific readiness promise. Worker panels, multi-day execution and checkout management remain
-outside this implementation. The local assignment foundation of
-[#36](https://github.com/kayiik/brains-ai/issues/36) remains separate. See
+outside this implementation. Local work assignment state remains separate. See
 [MCP](MCP.md#existing-peer-coordination) for exact schemas, returned helper fields and
 retry behavior, and [Operations](OPERATIONS.md#existing-peer-proposal-inspection-and-recovery)
 for inspection and recovery.
@@ -428,10 +427,32 @@ An unchanged open creation form reuses its idempotency key after a lost response
 starts a new request. No assignment execution-retry or proposal-replacement endpoint is
 added. Existing send controls still record local delivery, not agent execution.
 
-Cross-process events and replay recovery ([#42](https://github.com/kayiik/brains-ai/issues/42))
-distinguish storage persistence, live fan-out, client receipt, and replay recovery over
-WebSocket and SSE with scope containment. MCP stays at 89 tools; the pinned 1.5 website
-retains 74. No new SPA route is introduced.
+Cross-process events and replay recovery distinguish storage persistence, live fan-out,
+client receipt, and replay recovery over WebSocket and SSE with scope containment.
+No new SPA route is introduced; MCP exposes 90 tools.
+
+### Decision Records, scoped credentials, plugin kernel, and ACP launcher (v2.0.0a1)
+
+- **Additive schema (migrations `157_decisions_and_scopes` and `158_incoming_requests`)** —
+  Frozen baseline tables (`approval_requests`, `approval_decisions`, `agent_sessions`) are
+  never mutated in place. Post-freeze Decision Record metadata lives in 1:1 companion tables
+  `decision_envelopes` (`options_json`, `payload_sha256`, `expires_at`, `reuse_key`,
+  `policy_rule_id`) and `decision_receipts` (`payload_sha256`, `receipt_sha256`), alongside
+  `decision_policies` (`auto_approve`, `deny`, `escalate`), `incoming_requests`,
+  `enrolled_machines`, and `session_turn_states`.
+- **Scoped credentials (`src/brains/authz/`)** — Integration credentials carry narrow
+  org-bound scopes (`asks:read`, `asks:answer`, `requests:create`, `requests:read`) and are
+  revocable immediately (`401`). `agent_session` credentials are refused `asks:answer` at
+  mint time and at request time (`403`).
+- **Entry-point plugin kernel (`src/brains/plugins/`)** — Discovers `brains.plugins.harness`,
+  `brains.plugins.channel`, `brains.plugins.retrieval`, and `brains.plugins.launcher` via
+  `importlib.metadata.entry_points`, allowing installed third-party packages to override or
+  extend built-in plugins (including `src/brains/wire/adapters.py`) without core edits.
+- **Thin machine daemon & ACP launcher (`src/brains/daemon/thin.py`, `src/brains/launcher/acp.py`)** —
+  Enforces per-machine bounded session attach (`409 CAPACITY_EXCEEDED`), teardown guards
+  (`409 ACTIVE_TURN_IN_PROGRESS` / `409 PENDING_APPROVAL`), optional per-task git worktrees,
+  allowlisted child environment scrubbing (zero host secrets passed to spawned processes),
+  and JSON-RPC 2.0 ACP `session/request_permission` round-trips through Decision Records.
 
 ### Knowledge and reference evidence
 

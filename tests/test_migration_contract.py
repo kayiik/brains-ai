@@ -133,6 +133,8 @@ POST_CHECKSUM_DELTAS = (
     "154_work_assignments",
     "155_peer_coordination",
     "156_operator_work_authorship",
+    "157_decisions_and_scopes",
+    "158_incoming_requests",
 )
 
 _LEGACY_LEDGER_DDL = """

@@ -19,10 +19,24 @@ brains-ai serve-all
 ```
 
 `setup` registers the current directory as a Workspace and generates an admin key. Keep
-that key private. `serve-all` runs the console and the MCP server in the foreground:
+that key private. Expected output from `brains-ai setup --path .`:
+
+```text
+Workspace registered: <slug> (<absolute path>)
+Admin key stored under ~/.brains/admin.key (keep private)
+```
+
+`serve-all` runs the console and the MCP server in the foreground:
 
 - console: `http://127.0.0.1:8787/app`
 - MCP: `http://127.0.0.1:9877/mcp`
+
+Expected readiness output:
+
+```text
+brains gateway listening on http://127.0.0.1:8787
+brains mcp listening on http://127.0.0.1:9877/mcp
+```
 
 Connect your agent tools:
 
@@ -35,6 +49,25 @@ brains-ai unwire --tool claude-code  # restore the previous configuration
 
 Wiring edits only the managed entry in each tool's configuration file. Formatting and
 unrelated keys are preserved, and `unwire` restores the file byte for byte.
+
+### Worked quickstart example
+
+Register a sample repository, record a reusable finding, file a decision, and inspect
+the state from the CLI:
+
+```text
+cd /tmp/demo-repo
+brains-ai setup --path . --no-wire
+brains-ai session-start --workspace .
+brains-ai knowledge-add --type resolution \
+  --title "Use SQLite WAL mode for local coordination"
+brains-ai knowledge-search --query "SQLite WAL"
+brains-ai state
+```
+
+Expected `brains-ai knowledge-search --query "SQLite WAL"` result: one matching
+`resolution` entry scoped to the registered Workspace with `status: active`, visible to
+every subsequent Session in that Workspace.
 
 ## The model
 
@@ -260,7 +293,7 @@ are separate facts. See [MCP](MCP.md#waiting-for-durable-mail) for the response 
 
 Open an existing Workspace at `/app/workspaces/:slug` and select **Work**. Assignments
 and Deliberations sit alongside Tasks & decisions; neither requires a new browser route
-or creates a Workspace ([#42](https://github.com/kayiik/brains-ai/issues/42)). Cross-process
+or creates a Workspace. Cross-process
 events and replay recovery are supported over WebSocket and SSE transports with scope containment.
 
 Sign in with the normal browser-cookie flow. These work mutations require a human
@@ -351,17 +384,42 @@ contains `can_advance`, `advance_blocked_reason`, `can_cancel`, and
 `cancel_blocked_reason`. Treat these as snapshot guidance: the write rechecks authority,
 state and liveness. Missing/out-of-scope work shares a `404`; human-channel refusal is
 `403`, state/revision/idempotency conflict is `409`, and invalid input is `422`.
-These endpoints add no public authentication exemption and no MCP tools: the current-main
-count remains 89; until the first stable release is published, the website shows no
-published stable release.
+These endpoints add no public authentication exemption; adding `wait_decision` brings
+the MCP surface to 90 tools. Until the first stable release is published, the website
+shows no published stable release.
+
+## Hosted box, incoming requests, and Decision Records (v2.0.0a1)
+
+- **One-container HTTPS box** — Run `deploy/box/compose.box.yml` with `BRAINS_API_KEY`,
+  `BRAINS_DOMAIN`, and `BRAINS_PUBLIC_URL`. SQLite persists on a Docker volume behind
+  Caddy TLS with no external database or broker.
+- **Scoped integration keys** — Mint least-privilege revocable credentials via
+  `POST /v1/credentials/integrations` with scopes drawn from `asks:read`, `asks:answer`,
+  `requests:create`, and `requests:read`. `agent_session` keys are refused `asks:answer`.
+- **Decision Records & policy-before-prompt** — `POST /v1/asks` and `file_decision_request`
+  accept typed `options`, canonical `payload_sha256`, `ttl_seconds`, `reuse_prior`, and
+  per-tool rules (`/v1/decision-policies`). External callers answer via
+  `POST /v1/asks/{code}/answer` with `payload_sha256` (`409 STALE_DECISION` on mismatch
+  or expiry, `409 APPROVAL_CONFLICT` on a second answer), verify digests via
+  `GET /v1/asks/{code}/receipt`, and resume durably across restarts with `wait_decision`.
+- **Incoming requests & machine daemon** — External systems submit work via
+  `POST /v1/requests` (`requests:create`, `Idempotency-Key` returning `409 IDEMPOTENCY_CONFLICT`
+  on payload mismatch) and read status/evidence via `GET /v1/requests/{code}`
+  (`requests:read`). Machines enrol at `POST /v1/machines/enrol`, send heartbeats, attach
+  bounded sessions (`409 CAPACITY_EXCEEDED`), and close via `POST /v1/sessions/{id}/close`
+  (`409 ACTIVE_TURN_IN_PROGRESS` or `409 PENDING_APPROVAL` when unsafe).
+- **Generic ACP launcher** — Loaded through entry-point group `brains.plugins.launcher`
+  (`acp`), scrubs host secrets from child environments, supports optional per-task git
+  worktree isolation, and turns native ACP `session/request_permission` requests into
+  Decision Records. Run `python scripts/demo_decision_journey.py` for an end-to-end demo.
 
 ## Local work assignments
 
 Use an assignment when you need a durable agreement about an objective and an attributable
-result from an existing Session. This branch provides the local state foundation of
-[#36](https://github.com/kayiik/brains-ai/issues/36); remote runners and specialist
-execution remain planned. Human authoring and inspection are also available through the
-[operator Work tab and HTTP family](#operator-work-in-the-browser).
+result from an existing Session. Human authoring and inspection are also available through the
+[operator Work tab and HTTP family](#operator-work-in-the-browser), while incoming external
+requests and one-step ACP launch are available through `/v1/requests` and the `acp`
+launcher plugin above.
 
 Every assignment CLI/MCP call requires a live Session owned by the authenticated operator
 in the assignment's Workspace. Use the registered Workspace path or a recorded alias, not an arbitrary new
@@ -433,12 +491,11 @@ harness. Assignments do not provide universal process control or containment.
 ## Existing-peer deliberation
 
 Use a peer proposal when existing Sessions need to review the same explicit scope before
-sharing findings. This branch implements local protocol state for part of
-[#38](https://github.com/kayiik/brains-ai/issues/38), not worker panels, multi-day
+sharing findings. This branch implements local peer-deliberation protocol state, not worker panels, multi-day
 execution, or checkout management. Agents use CLI/MCP; the
 [operator Work tab](#operator-work-in-the-browser) provides human authoring, observation,
 cancellation and phase advancement. Local work assignments
-remain the separate [#36](https://github.com/kayiik/brains-ai/issues/36) state foundation;
+remain a separate state foundation;
 proposal links do not create or control assignments.
 
 Use 2–8 existing live participant Sessions in the same Workspace, owned by the same

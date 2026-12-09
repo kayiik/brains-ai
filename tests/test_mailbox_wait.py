@@ -420,7 +420,7 @@ def test_mcp_and_cli_reject_another_mailbox_binding(peers, clock):
 
 def test_native_mcp_signature_and_advertisement(monkeypatch):
     name = "mailbox_wait"
-    assert len(CORE_MCP_TOOLS) == 89
+    assert len(CORE_MCP_TOOLS) == 90
     assert name in CORE_MCP_TOOLS and name in mcp_server.LEAN_TOOLS
     assert mcp_server.TOOL_REGISTRY[name] is tools.mailbox_wait_tool
     for selection in ("full", "lean", name):

@@ -38,6 +38,7 @@ CORE_MCP_TOOLS = frozenset(
         "event_scope_report",
         "file_decision_request",
         "resolve_decision",
+        "wait_decision",
         "route_decision",
         "escalate_decision",
         "list_open_decisions",

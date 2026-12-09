@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
-from datetime import UTC, datetime
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import update
 
@@ -20,6 +23,8 @@ from brains.storage.models import (
     ApprovalDecision,
     ApprovalRequest,
     ApprovalRouting,
+    DecisionEnvelope,
+    DecisionReceipt,
     GovernedAction,
     Operator,
     OrgMember,
@@ -31,7 +36,113 @@ from brains.storage.models import (
 #: the single-use rule is a state transition the database can enforce with a
 #: conditional update rather than a read-then-write race.
 CONSUMED_STATUS = "consumed"
+EXPIRED_STATUS = "expired"
 APPROVAL_PRIORITIES = {"p0", "p1", "p2", "p3"}
+OPTION_EFFECTS = frozenset({"allow", "deny", "defer", "custom"})
+
+
+class StaleDecisionError(ValueError):
+    """Answering with a mismatched ``payload_sha256`` or against an expired Decision Record."""
+
+    error_code = "STALE_DECISION"
+
+
+class ApprovalConflictError(ValueError):
+    """A second decision attempted on a Decision Record that is no longer open."""
+
+    error_code = "APPROVAL_CONFLICT"
+
+
+def normalize_options(options: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Validate and canonicalize typed decision options."""
+    if not options:
+        return []
+    seen: set[str] = set()
+    normalized: list[dict[str, Any]] = []
+    for raw in options:
+        if not isinstance(raw, dict):
+            raise ValueError("each decision option must be an object")
+        opt_id = str(raw.get("id") or "").strip()
+        label = str(raw.get("label") or opt_id).strip()
+        effect = str(raw.get("effect") or "custom").strip().lower()
+        if not opt_id:
+            raise ValueError("each decision option requires a non-empty id")
+        if opt_id in seen:
+            raise ValueError(f"duplicate decision option id: {opt_id!r}")
+        if effect not in OPTION_EFFECTS:
+            raise ValueError(f"option effect must be one of {sorted(OPTION_EFFECTS)}")
+        seen.add(opt_id)
+        entry: dict[str, Any] = {"id": opt_id, "label": label, "effect": effect}
+        if raw.get("description"):
+            entry["description"] = str(raw["description"]).strip()
+        normalized.append(entry)
+    return normalized
+
+
+def canonical_payload_sha256(
+    *,
+    workspace_id: int | None,
+    title: str,
+    body: str = "",
+    proposed_answer: str | None = None,
+    options: list[dict[str, Any]] | None = None,
+    payload: dict[str, Any] | None = None,
+) -> str:
+    """Canonical SHA-256 over the exact Decision Record payload reviewed by a human."""
+    canonical_obj: dict[str, Any] = {
+        "workspace_id": workspace_id,
+        "title": title,
+        "body": body or "",
+        "proposed_answer": proposed_answer,
+        "options": options or [],
+    }
+    if payload is not None:
+        canonical_obj["payload"] = payload
+    encoded = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def compute_receipt_sha256(
+    *,
+    code: str,
+    decision_code: str,
+    payload_sha256: str | None,
+    chosen: str,
+    status: str,
+    resolved_by: str,
+    decided_at: str,
+) -> str:
+    """Deterministic SHA-256 receipt binding a Decision to its payload and resolver."""
+    canonical = json.dumps(
+        {
+            "code": code,
+            "decision": decision_code,
+            "payload_sha256": payload_sha256 or "",
+            "chosen": chosen,
+            "status": status,
+            "resolved_by": resolved_by,
+            "decided_at": decided_at,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _parse_options(raw: str | None) -> list[dict[str, Any]]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 class ApprovalAuthorizationError(PermissionError):
@@ -112,6 +223,27 @@ def assert_resolver_allowed(
         _record_denial(principal, ask.code, "runtime_credential", ask.workspace_id)
         raise ApprovalAuthorizationError(f"a Runtime credential cannot resolve approval {ask.code}")
 
+    if getattr(principal, "is_agent_session", False):
+        _record_denial(principal, ask.code, "agent_session_credential", ask.workspace_id)
+        raise ApprovalAuthorizationError(
+            f"an agent-session credential cannot resolve approval {ask.code}"
+        )
+
+    if getattr(principal, "is_integration", False):
+        if not principal.has_scope("asks:answer"):
+            _record_denial(principal, ask.code, "missing_asks_answer_scope", ask.workspace_id)
+            raise ApprovalAuthorizationError(
+                f"integration credential lacks asks:answer scope for {ask.code}"
+            )
+        ws = session.get(Workspace, ask.workspace_id)
+        ask_org_id = ws.org_id if ws is not None else None
+        if ask_org_id is None or principal.scoped_org_id != ask_org_id:
+            _record_denial(principal, ask.code, "wrong_org_integration", ask.workspace_id)
+            raise ApprovalAuthorizationError(
+                f"integration credential is not scoped to the Org of {ask.code}"
+            )
+        return
+
     if ask.session_id and not getattr(principal, "is_human_channel", False):
         _record_denial(principal, ask.code, "unbindable_credential", ask.workspace_id)
         raise ApprovalAuthorizationError(
@@ -187,20 +319,21 @@ def create_request_in_session(
     proposed_answer: str | None = None,
     session_id: str | None = None,
     metadata: dict | None = None,
+    options: list[dict[str, Any]] | None = None,
+    payload: dict[str, Any] | None = None,
+    expires_at: datetime | None = None,
+    policy_rule_id: int | None = None,
 ) -> str:
-    """Insert one approval request inside the caller's transaction.
-
-    :mod:`brains.govern` files the ASK and the audit entry that records it
-    in one transaction, so an approval can never exist without the record
-    that says why it was asked for. Two writers filing at the same instant
-    can still pick the same ``ASK-NNNN``; the loser of that race retries
-    inside a savepoint rather than failing the caller's transaction.
-
-    The code is minted above the highest suffix in ``approval_requests`` *and*
-    in ``governed_actions.approval_code``, so a pruned Workspace - which
-    cascades away every ASK row it owned - cannot make the next ASK re-use a
-    code that a permanent governed action still holds.
-    """
+    """Insert one approval request inside the caller's transaction."""
+    norm_options = normalize_options(options)
+    digest = canonical_payload_sha256(
+        workspace_id=workspace_id,
+        title=title,
+        body=body,
+        proposed_answer=proposed_answer,
+        options=norm_options,
+        payload=payload,
+    )
     row = insert_coded_row_in_session(
         session,
         lambda: _next_code(session, ApprovalRequest, "ASK"),
@@ -215,6 +348,17 @@ def create_request_in_session(
             metadata_json=json.dumps(metadata or {}),
         ),
     )
+    session.add(
+        DecisionEnvelope(
+            approval_request_id=row.id,
+            options_json=json.dumps(norm_options) if norm_options else None,
+            payload_sha256=digest,
+            expires_at=_as_utc(expires_at),
+            reuse_key=digest,
+            policy_rule_id=policy_rule_id,
+        )
+    )
+    session.flush()
     return row.code
 
 
@@ -260,9 +404,213 @@ def file_decision_request(
     proposed_answer: str | None = None,
     session_id: str | None = None,
     metadata: dict | None = None,
+    *,
+    options: list[dict[str, Any]] | None = None,
+    payload: dict[str, Any] | None = None,
+    ttl_seconds: int | None = None,
+    reuse_prior: bool = False,
+    tool_name: str | None = None,
+    action_summary: str | None = None,
 ) -> dict:
     workspace = register_workspace(workspace_path)
+    norm_options = normalize_options(options)
+    if ttl_seconds is not None and ttl_seconds <= 0:
+        raise ValueError("ttl_seconds must be positive")
+    expires_at = utc_now() + timedelta(seconds=int(ttl_seconds)) if ttl_seconds else None
+    digest = canonical_payload_sha256(
+        workspace_id=workspace.id,
+        title=title,
+        body=body,
+        proposed_answer=proposed_answer,
+        options=norm_options,
+        payload=payload,
+    )
     init_db()
+
+    # Policy-before-prompt: evaluate per-tool auto_approve / deny / escalate
+    # before prompting a human. Every automatic decision lands in the audit
+    # chain with its rule id and reason.
+    if tool_name:
+        from brains.control.decision_policy import evaluate_policy
+
+        verdict = evaluate_policy(
+            workspace_id=workspace.id,
+            tool_name=tool_name,
+            action_summary=action_summary if action_summary is not None else title,
+        )
+        if verdict["decision"] in {"auto_approve", "deny"}:
+            auto_status = "resolved" if verdict["decision"] == "auto_approve" else "rejected"
+            auto_chosen = "approve" if auto_status == "resolved" else "deny"
+            if norm_options:
+                wanted_effect = "allow" if auto_status == "resolved" else "deny"
+                matched = next(
+                    (o["id"] for o in norm_options if o["effect"] == wanted_effect), None
+                )
+                if matched:
+                    auto_chosen = matched
+            now = utc_now()
+            decided_iso = now.isoformat()
+            actor = f"policy:rule-{verdict['policy_id']}"
+            with SessionLocal() as session:
+                code = create_request_in_session(
+                    session,
+                    workspace_id=workspace.id,
+                    title=title,
+                    body=body,
+                    proposed_answer=proposed_answer,
+                    session_id=session_id,
+                    metadata={
+                        **(metadata or {}),
+                        "tool_name": tool_name,
+                        "policy_decision": verdict,
+                    },
+                    options=norm_options,
+                    payload=payload,
+                    expires_at=expires_at,
+                    policy_rule_id=verdict["policy_id"],
+                )
+                ask = session.query(ApprovalRequest).filter(ApprovalRequest.code == code).one()
+                decision = insert_coded_row_in_session(
+                    session,
+                    lambda: _next_code(session, ApprovalDecision, "DEC"),
+                    lambda dcode: ApprovalDecision(
+                        code=dcode,
+                        approval_request_id=ask.id,
+                        chosen=auto_chosen,
+                        reasoning=verdict["reason"],
+                        decided_at=now,
+                        metadata_json=json.dumps(
+                            {
+                                "resolved_by": actor,
+                                "policy_id": verdict["policy_id"],
+                                "policy_decision": verdict["decision"],
+                                "reason": verdict["reason"],
+                                "decided_at": decided_iso,
+                            }
+                        ),
+                    ),
+                )
+                receipt = compute_receipt_sha256(
+                    code=code,
+                    decision_code=decision.code,
+                    payload_sha256=digest,
+                    chosen=auto_chosen,
+                    status=auto_status,
+                    resolved_by=actor,
+                    decided_at=decided_iso,
+                )
+                session.add(
+                    DecisionReceipt(
+                        approval_decision_id=decision.id,
+                        payload_sha256=digest,
+                        receipt_sha256=receipt,
+                    )
+                )
+                ask.status = auto_status
+                ask.resolved_at = now
+                ask.decision_id = decision.id
+                audit.append_in_session(
+                    session,
+                    actor=actor,
+                    action=(
+                        "decision.policy_auto_approved"
+                        if auto_status == "resolved"
+                        else "decision.policy_denied"
+                    ),
+                    payload={
+                        "code": code,
+                        "decision": decision.code,
+                        "tool_name": tool_name,
+                        "policy_id": verdict["policy_id"],
+                        "policy_decision": verdict["decision"],
+                        "reason": verdict["reason"],
+                        "payload_sha256": digest,
+                        "receipt_sha256": receipt,
+                    },
+                    workspace_id=workspace.id,
+                )
+                session.commit()
+                final_decision_code = decision.code
+            append_event(
+                "decision_resolved",
+                f"{code} -> {auto_status} (policy #{verdict['policy_id']}): {verdict['reason']}",
+                workspace_id=workspace.id,
+                session_id=session_id,
+                metadata={
+                    "code": code,
+                    "decision_code": final_decision_code,
+                    "status": auto_status,
+                    "policy_id": verdict["policy_id"],
+                },
+            )
+            return {
+                "code": code,
+                "decision": final_decision_code,
+                "status": auto_status,
+                "chosen": auto_chosen,
+                "reasoning": verdict["reason"],
+                "policy_id": verdict["policy_id"],
+                "policy_decision": verdict["decision"],
+                "workspace": workspace.slug,
+                "payload_sha256": digest,
+                "receipt_sha256": receipt,
+                "options": norm_options,
+                "reused": False,
+            }
+
+    # Reuse of a prior identical, unexpired resolved Decision Record when requested.
+    if reuse_prior:
+        now = utc_now()
+        with SessionLocal() as session:
+            prior_pair = (
+                session.query(ApprovalRequest, DecisionEnvelope)
+                .join(
+                    DecisionEnvelope,
+                    DecisionEnvelope.approval_request_id == ApprovalRequest.id,
+                )
+                .filter(
+                    ApprovalRequest.workspace_id == workspace.id,
+                    DecisionEnvelope.payload_sha256 == digest,
+                    ApprovalRequest.status == "resolved",
+                )
+                .order_by(ApprovalRequest.id.desc())
+                .first()
+            )
+            if prior_pair is not None:
+                prior, prior_env = prior_pair
+                if prior.decision_id is not None:
+                    prior_exp = _as_utc(prior_env.expires_at)
+                    if prior_exp is None or prior_exp > now:
+                        prior_dec = session.get(ApprovalDecision, prior.decision_id)
+                        if prior_dec is not None:
+                            prior_rec = session.get(DecisionReceipt, prior_dec.id)
+                            prior_receipt_sha = prior_rec.receipt_sha256 if prior_rec else None
+                            audit.append_in_session(
+                                session,
+                                actor=f"session:{session_id}" if session_id else "system:reuse",
+                                action="decision.reused",
+                                payload={
+                                    "reused_code": prior.code,
+                                    "decision": prior_dec.code,
+                                    "payload_sha256": digest,
+                                    "receipt_sha256": prior_receipt_sha,
+                                },
+                                workspace_id=workspace.id,
+                            )
+                            session.commit()
+                            return {
+                                "code": prior.code,
+                                "decision": prior_dec.code,
+                                "status": prior.status,
+                                "chosen": prior_dec.chosen,
+                                "reasoning": prior_dec.reasoning,
+                                "workspace": workspace.slug,
+                                "payload_sha256": digest,
+                                "receipt_sha256": prior_receipt_sha,
+                                "options": _parse_options(prior_env.options_json),
+                                "reused": True,
+                            }
+
     with SessionLocal() as session:
         code = create_request_in_session(
             session,
@@ -272,6 +620,9 @@ def file_decision_request(
             proposed_answer=proposed_answer,
             session_id=session_id,
             metadata=metadata,
+            options=norm_options,
+            payload=payload,
+            expires_at=expires_at,
         )
         session.commit()
     append_event(
@@ -339,6 +690,11 @@ def file_decision_request(
         "code": code,
         "status": "open",
         "workspace": workspace.slug,
+        "payload_sha256": digest,
+        "options": norm_options,
+        "expires_at": expires_at.isoformat() if expires_at else None,
+        "policy_decision": "escalate" if tool_name else None,
+        "reused": False,
         "notification": notification,
     }
 
@@ -657,8 +1013,15 @@ def list_open_decisions(
             .limit(limit)
             .all()
         )
+        now = utc_now()
         result: list[dict] = []
+        expired_ids: list[tuple[int, str, int | None]] = []
         for row, workspace, routing, assigned_slug in rows:
+            env = session.get(DecisionEnvelope, row.id)
+            exp = _as_utc(env.expires_at) if env is not None else None
+            if exp is not None and exp <= now:
+                expired_ids.append((row.id, row.code, row.workspace_id))
+                continue
             metadata = _approval_metadata(row.metadata_json)
             result.append(
                 {
@@ -673,9 +1036,28 @@ def list_open_decisions(
                     "status": row.status,
                     "kind": metadata.get("kind"),
                     "metadata": metadata,
+                    "options": _parse_options(env.options_json if env is not None else None),
+                    "payload_sha256": env.payload_sha256 if env is not None else None,
+                    "expires_at": exp.isoformat() if exp else None,
                     **_routing_to_dict(routing, assigned_slug),
                 }
             )
+        if expired_ids:
+            for row_id, exp_code, ws_id in expired_ids:
+                updated = session.execute(
+                    update(ApprovalRequest)
+                    .where(ApprovalRequest.id == row_id, ApprovalRequest.status == "open")
+                    .values(status=EXPIRED_STATUS, resolved_at=now)
+                )
+                if getattr(updated, "rowcount", 0) == 1:
+                    audit.append_in_session(
+                        session,
+                        actor="system:expiry",
+                        action="approval.expired",
+                        payload={"code": exp_code, "default": "fail_closed"},
+                        workspace_id=ws_id,
+                    )
+            session.commit()
         return result
 
 
@@ -687,26 +1069,9 @@ def resolve_decision(
     *,
     principal=None,
     resolving_session_id: str | None = None,
+    expected_payload_sha256: str | None = None,
 ) -> dict:
-    """Resolve one approval request, with the resolver's identity bound.
-
-    An approval is only meaningful if the actor that decides it is not the
-    actor that asked for it. The rules are in :func:`assert_resolver_allowed`:
-
-    * a Runtime credential can never resolve anything,
-    * an ASK filed by a Session must be resolved from the console or a local
-      CLI, because a shared API key cannot be bound to a human,
-    * the Session the server knows the caller is running - not the one the
-      caller declares - can never resolve its own ASK, and
-    * an agent identity (an operator bound to a Persona) can never resolve an
-      ASK filed by a Session of that same Persona.
-
-    ``principal`` defaults to the principal of the current request or local
-    invocation. ``resolving_session_id`` is an *additional* denial input only:
-    it can never establish separation of duty, because a caller can omit it.
-    Both the decision and its audit entry commit in one transaction, so a
-    resolution that cannot be recorded does not happen.
-    """
+    """Resolve one approval request with atomic CAS, payload binding, and receipt."""
     if status not in {"resolved", "rejected", "deferred"}:
         raise ValueError("status must be resolved, rejected, or deferred")
     if principal is None:
@@ -718,45 +1083,111 @@ def resolve_decision(
         ask = session.query(ApprovalRequest).filter(ApprovalRequest.code == code).one_or_none()
         if ask is None:
             raise ValueError(f"unknown decision request: {code}")
-        if ask.status != "open":
-            raise ValueError(f"decision request {code} is {ask.status}, not open")
         assert_resolver_allowed(session, ask, principal, resolving_session_id=resolving_session_id)
+        now = utc_now()
+        env = session.get(DecisionEnvelope, ask.id)
+        exp = _as_utc(env.expires_at) if env is not None else None
+        if ask.status == "open" and exp is not None and exp <= now:
+            updated = session.execute(
+                update(ApprovalRequest)
+                .where(ApprovalRequest.id == ask.id, ApprovalRequest.status == "open")
+                .values(status=EXPIRED_STATUS, resolved_at=now)
+            )
+            if getattr(updated, "rowcount", 0) == 1:
+                audit.append_in_session(
+                    session,
+                    actor="system:expiry",
+                    action="approval.expired",
+                    payload={"code": code, "default": "fail_closed"},
+                    workspace_id=ask.workspace_id,
+                )
+                session.commit()
+            raise StaleDecisionError(f"STALE_DECISION: decision request {code} has expired")
+        if ask.status != "open":
+            raise ApprovalConflictError(
+                f"APPROVAL_CONFLICT: decision request {code} is {ask.status}, not open"
+            )
+        payload_hash = env.payload_sha256 if env is not None else None
+        if expected_payload_sha256 is not None and (
+            not payload_hash or expected_payload_sha256.strip() != payload_hash
+        ):
+            raise StaleDecisionError(f"STALE_DECISION: payload_sha256 mismatch for {code}")
+        options = _parse_options(env.options_json if env is not None else None)
+        if options:
+            option_ids = {opt["id"] for opt in options}
+            if chosen not in option_ids:
+                raise ValueError(
+                    f"chosen option {chosen!r} is not in declared options {sorted(option_ids)}"
+                )
+        decided_iso = now.isoformat()
+        actor = principal.describe()
         decision = insert_coded_row_in_session(
             session,
             lambda: _next_code(session, ApprovalDecision, "DEC"),
-            lambda code: ApprovalDecision(
-                code=code,
+            lambda dcode: ApprovalDecision(
+                code=dcode,
                 approval_request_id=ask.id,
                 chosen=chosen,
                 reasoning=reasoning,
+                decided_at=now,
                 metadata_json=json.dumps(
                     {
-                        "resolved_by": principal.describe(),
+                        "resolved_by": actor,
                         "resolver_operator_id": principal.operator_id,
                         "resolver_credential": principal.credential_kind,
+                        "resolver_credential_id": principal.credential_id,
                         "resolver_channel": getattr(principal, "channel", None),
                         "resolving_session_id": resolving_session_id,
+                        "decided_at": decided_iso,
                     }
                 ),
             ),
         )
         decision_code = decision.code
-        ask.status = status
-        ask.resolved_at = utc_now()
-        ask.decision_id = decision.id
+        receipt_sha256 = compute_receipt_sha256(
+            code=code,
+            decision_code=decision_code,
+            payload_sha256=payload_hash,
+            chosen=chosen,
+            status=status,
+            resolved_by=actor,
+            decided_at=decided_iso,
+        )
+        session.add(
+            DecisionReceipt(
+                approval_decision_id=decision.id,
+                payload_sha256=payload_hash,
+                receipt_sha256=receipt_sha256,
+            )
+        )
+        # Atomic compare-and-swap: only one concurrent resolver can move the row out of open.
+        cas = session.execute(
+            update(ApprovalRequest)
+            .where(ApprovalRequest.id == ask.id, ApprovalRequest.status == "open")
+            .values(status=status, resolved_at=now, decision_id=decision.id)
+        )
+        if getattr(cas, "rowcount", 0) != 1:
+            session.rollback()
+            raise ApprovalConflictError(
+                f"APPROVAL_CONFLICT: decision request {code} was already decided"
+            )
         workspace_id = ask.workspace_id
         session_id = ask.session_id
         audit.append_in_session(
             session,
-            actor=principal.describe(),
+            actor=actor,
             action="approval.resolved",
             payload={
                 "code": code,
                 "decision": decision_code,
                 "status": status,
+                "chosen": chosen,
+                "payload_sha256": payload_hash,
+                "receipt_sha256": receipt_sha256,
                 "requesting_session_id": session_id,
                 "resolving_session_id": resolving_session_id,
                 "resolver_credential": principal.credential_kind,
+                "resolver_credential_id": principal.credential_id,
                 "resolver_channel": getattr(principal, "channel", None),
             },
             workspace_id=workspace_id,
@@ -767,7 +1198,12 @@ def resolve_decision(
         f"{code} -> {status}: {chosen[:120]}",
         workspace_id=workspace_id,
         session_id=session_id,
-        metadata={"code": code, "decision_code": decision_code, "status": status},
+        metadata={
+            "code": code,
+            "decision_code": decision_code,
+            "status": status,
+            "receipt_sha256": receipt_sha256,
+        },
     )
     try:
         with SessionLocal() as session:
@@ -777,7 +1213,16 @@ def resolve_decision(
             refresh_views(workspace.path)
     except Exception:
         pass
-    return {"code": code, "decision": decision_code, "status": status}
+    return {
+        "code": code,
+        "decision": decision_code,
+        "status": status,
+        "chosen": chosen,
+        "reasoning": reasoning,
+        "payload_sha256": payload_hash,
+        "receipt_sha256": receipt_sha256,
+        "decided_at": decided_iso,
+    }
 
 
 def list_open_requests() -> list[dict]:
@@ -812,25 +1257,46 @@ def latest_open_request() -> str | None:
 
 
 def get_decision(code: str) -> dict | None:
-    """Return the current state of one approval request by code.
-
-    ``{code, status, title, chosen, reasoning}`` — ``status`` is ``open`` until
-    resolved, then ``resolved`` | ``rejected`` | ``deferred``; ``chosen`` /
-    ``reasoning`` carry the operator's decision once made. Used by the action-gate
-    poll loop. Returns ``None`` for an unknown code.
-    """
+    """Return the current state of one approval request by code, failing closed on expiry."""
     init_db()
+    now = utc_now()
     with SessionLocal() as session:
         ask = session.query(ApprovalRequest).filter(ApprovalRequest.code == code).one_or_none()
         if ask is None:
             return None
+        env = session.get(DecisionEnvelope, ask.id)
+        exp = _as_utc(env.expires_at) if env is not None else None
+        if ask.status == "open" and exp is not None and exp <= now:
+            updated = session.execute(
+                update(ApprovalRequest)
+                .where(ApprovalRequest.id == ask.id, ApprovalRequest.status == "open")
+                .values(status=EXPIRED_STATUS, resolved_at=now)
+            )
+            if getattr(updated, "rowcount", 0) == 1:
+                audit.append_in_session(
+                    session,
+                    actor="system:expiry",
+                    action="approval.expired",
+                    payload={"code": code, "default": "fail_closed"},
+                    workspace_id=ask.workspace_id,
+                )
+                session.commit()
+                session.refresh(ask)
         chosen = None
         reasoning = None
+        decision_code = None
+        receipt_sha256 = None
+        decided_at = None
         if ask.decision_id is not None:
             dec = session.get(ApprovalDecision, ask.decision_id)
             if dec is not None:
                 chosen = dec.chosen
                 reasoning = dec.reasoning
+                decision_code = dec.code
+                rec = session.get(DecisionReceipt, dec.id)
+                receipt_sha256 = rec.receipt_sha256 if rec is not None else None
+                dec_utc = _as_utc(dec.decided_at)
+                decided_at = dec_utc.isoformat() if dec_utc is not None else None
         routing = session.get(ApprovalRouting, ask.id)
         assigned_slug = None
         if routing is not None and routing.assigned_operator_id is not None:
@@ -843,7 +1309,114 @@ def get_decision(code: str) -> dict | None:
             "code": ask.code,
             "status": ask.status,
             "title": ask.title,
+            "body": ask.body,
             "chosen": chosen,
             "reasoning": reasoning,
+            "decision": decision_code,
+            "payload_sha256": env.payload_sha256 if env is not None else None,
+            "receipt_sha256": receipt_sha256,
+            "options": _parse_options(env.options_json if env is not None else None),
+            "expires_at": exp.isoformat() if exp else None,
+            "decided_at": decided_at,
+            "workspace_id": ask.workspace_id,
+            "session_id": ask.session_id,
             **_routing_to_dict(routing, assigned_slug),
         }
+
+
+def verify_decision_receipt(code: str) -> dict[str, Any]:
+    """Recompute a Decision Record's receipt hash and verify the audit chain."""
+    init_db()
+    problems: list[str] = []
+    with SessionLocal() as session:
+        ask = session.query(ApprovalRequest).filter(ApprovalRequest.code == code).one_or_none()
+        if ask is None:
+            raise ValueError(f"unknown decision request: {code}")
+        env = session.get(DecisionEnvelope, ask.id)
+        ask_payload_sha = env.payload_sha256 if env is not None else None
+        if ask.decision_id is None:
+            return {
+                "valid": False,
+                "code": code,
+                "status": ask.status,
+                "audit_verified": audit.verify_chain() is None,
+                "problems": ["decision request has no recorded decision yet"],
+            }
+        dec = session.get(ApprovalDecision, ask.decision_id)
+        if dec is None:
+            return {
+                "valid": False,
+                "code": code,
+                "status": ask.status,
+                "audit_verified": audit.verify_chain() is None,
+                "problems": ["recorded decision row is missing"],
+            }
+        rec = session.get(DecisionReceipt, dec.id)
+        rec_payload_sha = rec.payload_sha256 if rec is not None else None
+        rec_sha = rec.receipt_sha256 if rec is not None else None
+        meta = _approval_metadata(dec.metadata_json)
+        resolved_by = str(meta.get("resolved_by") or "")
+        dec_utc = _as_utc(dec.decided_at)
+        decided_at_iso = str(
+            meta.get("decided_at") or (dec_utc.isoformat() if dec_utc is not None else "")
+        )
+        expected = compute_receipt_sha256(
+            code=ask.code,
+            decision_code=dec.code,
+            payload_sha256=rec_payload_sha or ask_payload_sha,
+            chosen=dec.chosen,
+            status=ask.status if ask.status != CONSUMED_STATUS else "resolved",
+            resolved_by=resolved_by,
+            decided_at=decided_at_iso,
+        )
+        if not rec_sha:
+            problems.append("stored receipt_sha256 is missing")
+        elif rec_sha != expected:
+            problems.append("stored receipt_sha256 does not match recomputed digest")
+        if ask_payload_sha and rec_payload_sha and ask_payload_sha != rec_payload_sha:
+            problems.append("decision payload_sha256 differs from request payload_sha256")
+        audit_ok = audit.verify_chain() is None
+        if not audit_ok:
+            problems.append("audit hash chain verification failed")
+        return {
+            "valid": len(problems) == 0,
+            "code": ask.code,
+            "decision": dec.code,
+            "status": ask.status,
+            "chosen": dec.chosen,
+            "resolved_by": resolved_by,
+            "payload_sha256": ask_payload_sha,
+            "receipt_sha256": rec_sha,
+            "recomputed_receipt_sha256": expected,
+            "audit_verified": audit_ok,
+            "problems": problems,
+        }
+
+
+def wait_decision(
+    code: str,
+    *,
+    timeout_seconds: float = 15.0,
+    poll_interval: float = 0.05,
+) -> dict[str, Any]:
+    """Durably wait for a Decision Record over SQLite; safe to call across restarts."""
+    deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+    interval = max(0.01, min(float(poll_interval), 1.0))
+    while True:
+        state = get_decision(code)
+        if state is None:
+            raise ValueError(f"unknown decision request: {code}")
+        if state["status"] != "open":
+            return {
+                **state,
+                "resumed": state["status"] in {"resolved", CONSUMED_STATUS},
+                "expired": state["status"] == EXPIRED_STATUS,
+            }
+        if time.monotonic() >= deadline:
+            return {
+                **state,
+                "status": "pending",
+                "resumed": False,
+                "expired": False,
+            }
+        time.sleep(min(interval, max(0.0, deadline - time.monotonic())))

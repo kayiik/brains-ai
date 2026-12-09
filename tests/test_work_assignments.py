@@ -58,10 +58,24 @@ def migrated_template(tmp_path_factory):
     )
     through_154 = MetaData()
     previous = MetaData()
+    post_154_tables = {
+        "coordination_proposals",
+        "coordination_contributions",
+        "decision_envelopes",
+        "decision_receipts",
+        "decision_policies",
+        "incoming_requests",
+        "enrolled_machines",
+        "session_turn_states",
+    }
     for table in Base.metadata.sorted_tables:
-        if table.name in {"coordination_proposals", "coordination_contributions"}:
+        if table.name in post_154_tables:
             continue
         historical = table.to_metadata(through_154)
+        if table.name == "api_credentials":
+            for col_name in ("scopes_json", "session_id"):
+                if col_name in historical.c:
+                    historical._columns.remove(historical.c[col_name])
         if table.name == "work_assignments":
             historical._columns.remove(historical.c.creator_kind)
             historical.constraints = {
@@ -71,7 +85,7 @@ def migrated_template(tmp_path_factory):
             }
             historical.c.creator_session_id.nullable = False
         if table.name not in OWN_TABLES:
-            table.to_metadata(previous)
+            historical.to_metadata(previous)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(migrations, "engine", engine)
         patch.setattr(migrations, "SessionLocal", factory)

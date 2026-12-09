@@ -1,0 +1,6 @@
+=== Brains AI 2.0.0a1 — Single-Decision Journey Demo ===
+[1/5] Minted scoped asks:read + asks:answer key for external channel
+[2/5] Filed governed ask ASK-0001 (payload_sha256=bc1f3487043f...)
+[3/5] External scoped answer accepted (receipt_sha256=d80bba2b749f...)
+[4/5] Hard-restarted Brains server process against persistent SQLite volume
+[5/5] Resumed after restart: chosen=approve valid=True audit_verified=True

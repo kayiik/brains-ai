@@ -20,6 +20,8 @@ import logging
 
 from brains.authz import credentials as creds
 from brains.authz.principal import (
+    ACTOR_AGENT_SESSION,
+    ACTOR_INTEGRATION,
     ACTOR_OPERATOR,
     ACTOR_RUNTIME,
     CHANNEL_API,
@@ -124,6 +126,30 @@ def principal_from_credential(record: creds.CredentialRecord) -> Principal:
             runtime_id=record["runtime_id"],
             channel=CHANNEL_API,
             bound_session_ids=sessions_bound_to_machine(machine_id),
+        )
+
+    if record["kind"] == creds.KIND_INTEGRATION:
+        return Principal(
+            actor_kind=ACTOR_INTEGRATION,
+            actor_id=f"integration:{record['credential_id']}",
+            credential_kind=creds.KIND_INTEGRATION,
+            credential_id=record["credential_id"],
+            scoped_org_id=record["org_id"],
+            scopes=frozenset(record.get("scopes") or ()),
+            channel=CHANNEL_API,
+        )
+
+    if record["kind"] == creds.KIND_AGENT_SESSION:
+        sid = record.get("session_id")
+        return Principal(
+            actor_kind=ACTOR_AGENT_SESSION,
+            actor_id=f"session:{sid or record['credential_id']}",
+            credential_kind=creds.KIND_AGENT_SESSION,
+            credential_id=record["credential_id"],
+            scoped_org_id=record["org_id"],
+            scopes=frozenset(record.get("scopes") or ()),
+            bound_session_ids=frozenset({sid}) if sid else frozenset(),
+            channel=CHANNEL_API,
         )
 
     operator_id = record["operator_id"]

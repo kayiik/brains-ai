@@ -216,9 +216,10 @@ def check_sdist(path: Path, *, compare_manifest: bool = True) -> list[str]:
             "src/brains/dashboard/",
             "src/brains/web/static/",
             "src/brains/web/templates/dashboard/",
+            "tests/",
         ):
             if any(name.startswith(prefix) for name in names):
-                errors.append(f"{path.name}: ships deleted legacy tree {prefix}")
+                errors.append(f"{path.name}: ships forbidden sdist tree {prefix}")
         for member in (f"src/{name}" for name in FORBIDDEN_WHEEL_FILES):
             if member in names:
                 errors.append(f"{path.name}: ships deleted legacy file {member}")

@@ -3176,7 +3176,7 @@ def test_native_cleanup_rejects_tampered_operational_plan(field: str) -> None:
 def test_native_workflows_declare_full_matrix_and_success_only_upload() -> None:
     root = Path(__file__).resolve().parents[1]
     cases = (
-        ("ci.yml", "native-installation-probe"),
+        ("native-matrix.yml", "native-installation-probe"),
         ("native-service-evidence.yml", "manager-cycle"),
     )
     for filename, job_name in cases:
@@ -3217,7 +3217,7 @@ def test_native_workflows_declare_full_matrix_and_success_only_upload() -> None:
         assert "--package-manifest" in probe["run"]
         assert upload["if"] == "success()"
         assert upload["with"]["if-no-files-found"] == "error"
-        if filename == "ci.yml":
+        if filename == "native-matrix.yml":
             assert (
                 sum("probe_native_installation.py" in str(step.get("run", "")) for step in steps)
                 == 1

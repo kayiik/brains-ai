@@ -53,14 +53,17 @@ end of a TTL.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import secrets
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TypedDict
 
+from brains.authz.principal import INTEGRATION_SCOPES, SCOPE_ASKS_ANSWER
 from brains.storage import db as _db_module
 from brains.storage.migrations import init_db
 from brains.storage.models import ApiCredential, Operator
@@ -70,8 +73,12 @@ log = logging.getLogger(__name__)
 KIND_ADMIN = "admin"
 KIND_OPERATOR = "operator"
 KIND_RUNTIME = "runtime"
+KIND_INTEGRATION = "integration"
+KIND_AGENT_SESSION = "agent_session"
 
-VALID_KINDS = frozenset({KIND_ADMIN, KIND_OPERATOR, KIND_RUNTIME})
+VALID_KINDS = frozenset(
+    {KIND_ADMIN, KIND_OPERATOR, KIND_RUNTIME, KIND_INTEGRATION, KIND_AGENT_SESSION}
+)
 
 # --------------------------------------------------------------------------- #
 # Provenance
@@ -159,6 +166,8 @@ class CredentialRecord(TypedDict):
     runtime_id: int | None
     machine_id: str | None
     label: str | None
+    scopes: list[str]
+    session_id: str | None
     created_at: str | None
     expires_at: str | None
     revoked_at: str | None
@@ -211,6 +220,18 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
+def _parse_scopes(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return sorted({str(item) for item in parsed if isinstance(item, str) and item})
+
+
 def _to_record(row: ApiCredential, operator_slug: str | None) -> CredentialRecord:
     return {
         "id": row.id,
@@ -223,6 +244,8 @@ def _to_record(row: ApiCredential, operator_slug: str | None) -> CredentialRecor
         "runtime_id": row.runtime_id,
         "machine_id": row.machine_id,
         "label": row.label,
+        "scopes": _parse_scopes(getattr(row, "scopes_json", None)),
+        "session_id": getattr(row, "session_id", None),
         "created_at": _iso(row.created_at),
         "expires_at": _iso(row.expires_at),
         "revoked_at": _iso(row.revoked_at),
@@ -257,6 +280,8 @@ def register_credential(
     created_by_operator_id: int | None = None,
     expires_at: datetime | None = None,
     reinstate: bool = False,
+    scopes: Sequence[str] | None = None,
+    session_id: str | None = None,
     session=None,
 ) -> CredentialRecord:
     """Adopt ``raw_secret`` into the store, or return the row it already has.
@@ -299,6 +324,8 @@ def register_credential(
             created_by_operator_id=created_by_operator_id,
             expires_at=expires_at,
             reinstate=reinstate,
+            scopes=scopes,
+            session_id=session_id,
             commit=False,
         )
         _forget_miss(digest)
@@ -317,6 +344,8 @@ def register_credential(
             created_by_operator_id=created_by_operator_id,
             expires_at=expires_at,
             reinstate=reinstate,
+            scopes=scopes,
+            session_id=session_id,
             commit=True,
         )
     _forget_miss(digest)
@@ -337,9 +366,12 @@ def _register_credential_in(
     created_by_operator_id: int | None,
     expires_at: datetime | None,
     reinstate: bool,
+    scopes: Sequence[str] | None = None,
+    session_id: str | None = None,
     commit: bool,
 ) -> CredentialRecord:
     """Upsert one credential row on ``session``. See :func:`register_credential`."""
+    scopes_json = json.dumps(sorted(set(scopes))) if scopes is not None else None
     row = session.query(ApiCredential).filter(ApiCredential.secret_hash == digest).one_or_none()
     if row is None:
         row = ApiCredential(
@@ -356,6 +388,8 @@ def _register_credential_in(
             created_by_operator_id=created_by_operator_id,
             created_at=_utc_now(),
             expires_at=expires_at,
+            scopes_json=scopes_json,
+            session_id=session_id,
         )
         session.add(row)
     else:
@@ -366,6 +400,10 @@ def _register_credential_in(
         row.machine_id = machine_id if machine_id is not None else row.machine_id
         row.label = label or row.label
         row.source = source or row.source
+        if scopes_json is not None:
+            row.scopes_json = scopes_json
+        if session_id is not None:
+            row.session_id = session_id
         if reinstate or source not in LOCAL_SOURCES:
             row.revoked_at = None
         if expires_at is not None:
@@ -377,6 +415,86 @@ def _register_credential_in(
         session.flush()
     slug = _operator_slug(session, row.operator_id)
     return _to_record(row, slug)
+
+
+def mint_integration_credential(
+    *,
+    org_id: int,
+    scopes: Sequence[str],
+    label: str,
+    created_by_operator_id: int | None = None,
+    ttl_seconds: int = RUNTIME_CREDENTIAL_TTL_SECONDS,
+    session=None,
+) -> tuple[CredentialRecord, str]:
+    """Mint one revocable, explicitly scoped per-integration credential.
+
+    Requires an explicit Org (no install-wide integration key) and at least one
+    known scope from :data:`INTEGRATION_SCOPES`.
+    """
+    if org_id is None:
+        raise CredentialError("an integration credential must be bound to an Org")
+    normalized = sorted({s.strip() for s in scopes if isinstance(s, str) and s.strip()})
+    if not normalized:
+        raise CredentialError("an integration credential must declare at least one scope")
+    invalid = [s for s in normalized if s not in INTEGRATION_SCOPES]
+    if invalid:
+        raise CredentialError(
+            f"unknown integration scope(s): {invalid}; allowed: {sorted(INTEGRATION_SCOPES)}"
+        )
+    if not label or not label.strip():
+        raise CredentialError("an integration credential requires a non-empty label")
+    raw = "brk_" + secrets.token_urlsafe(32)
+    expires_at = _utc_now() + timedelta(seconds=ttl_seconds) if ttl_seconds else None
+    record = register_credential(
+        raw,
+        kind=KIND_INTEGRATION,
+        org_id=org_id,
+        label=label.strip(),
+        source=SOURCE_MANUAL,
+        created_by_operator_id=created_by_operator_id,
+        expires_at=expires_at,
+        scopes=normalized,
+        session=session,
+    )
+    return record, raw
+
+
+def mint_agent_session_credential(
+    *,
+    org_id: int,
+    session_id: str,
+    scopes: Sequence[str] = (),
+    label: str | None = None,
+    created_by_operator_id: int | None = None,
+    ttl_seconds: int = RUNTIME_CREDENTIAL_TTL_SECONDS,
+    session=None,
+) -> tuple[CredentialRecord, str]:
+    """Mint a credential bound to one agent Session. Can never hold ``asks:answer``."""
+    if org_id is None:
+        raise CredentialError("an agent-session credential must be bound to an Org")
+    if not session_id or not session_id.strip():
+        raise CredentialError("an agent-session credential requires a session_id")
+    normalized = sorted({s.strip() for s in scopes if isinstance(s, str) and s.strip()})
+    if SCOPE_ASKS_ANSWER in normalized:
+        raise CredentialError("an agent-session credential cannot be granted asks:answer")
+    invalid = [s for s in normalized if s not in INTEGRATION_SCOPES]
+    if invalid:
+        raise CredentialError(f"unknown scope(s): {invalid}")
+    raw = "brs_" + secrets.token_urlsafe(32)
+    expires_at = _utc_now() + timedelta(seconds=ttl_seconds) if ttl_seconds else None
+    record = register_credential(
+        raw,
+        kind=KIND_AGENT_SESSION,
+        org_id=org_id,
+        label=(label or f"session {session_id}").strip(),
+        source=SOURCE_MANUAL,
+        created_by_operator_id=created_by_operator_id,
+        expires_at=expires_at,
+        scopes=normalized,
+        session_id=session_id.strip(),
+        session=session,
+    )
+    return record, raw
 
 
 def mint_runtime_credential(

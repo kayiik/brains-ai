@@ -136,14 +136,14 @@ def list_signals(workspace_path: str | None = None, limit: int = 50) -> list[dic
             .having(func.count(AgentSession.id) > 1)
             .all()
         )
-        for _, slug, count, last_at in duplicate_rows:
+        for _, slug, count, dup_last_at in duplicate_rows:
             out.append(
                 _signal(
                     "duplicate_work",
                     scope="workspace",
                     workspace=slug,
                     count=count,
-                    last_at=last_at,
+                    last_at=dup_last_at,
                 )
             )
 

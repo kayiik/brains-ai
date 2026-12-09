@@ -60,12 +60,31 @@ CAPABILITY_MIN_ROLE: Mapping[str, str] = MappingProxyType(
 
 ACTOR_OPERATOR = "operator"
 ACTOR_RUNTIME = "runtime"
+ACTOR_INTEGRATION = "integration"
+ACTOR_AGENT_SESSION = "agent_session"
 
 CREDENTIAL_ADMIN = "admin"
 CREDENTIAL_OPERATOR = "operator"
 CREDENTIAL_RUNTIME = "runtime"
+CREDENTIAL_INTEGRATION = "integration"
+CREDENTIAL_AGENT_SESSION = "agent_session"
 #: Only produced when ``settings.allow_unauthenticated_api`` is explicitly on.
 CREDENTIAL_BOOTSTRAP = "bootstrap"
+
+#: Explicit, revocable scopes for per-integration credentials.
+SCOPE_ASKS_READ = "asks:read"
+SCOPE_ASKS_ANSWER = "asks:answer"
+SCOPE_REQUESTS_CREATE = "requests:create"
+SCOPE_REQUESTS_READ = "requests:read"
+
+INTEGRATION_SCOPES: frozenset[str] = frozenset(
+    {
+        SCOPE_ASKS_READ,
+        SCOPE_ASKS_ANSWER,
+        SCOPE_REQUESTS_CREATE,
+        SCOPE_REQUESTS_READ,
+    }
+)
 
 # --------------------------------------------------------------------------- #
 # Channels - *how* the credential reached us
@@ -146,6 +165,10 @@ class Principal:
     #: Session ids the *server* knows this principal is currently running,
     #: derived from the credential rather than declared by the caller.
     bound_session_ids: frozenset[str] = frozenset()
+    #: Explicit narrow scopes granted to an integration or agent-session credential.
+    scopes: frozenset[str] = frozenset()
+    #: Single Org bound to an integration or agent-session credential (never install-wide).
+    scoped_org_id: int | None = None
 
     # -- identity ---------------------------------------------------------- #
 
@@ -156,6 +179,20 @@ class Principal:
     @property
     def is_runtime(self) -> bool:
         return self.actor_kind == ACTOR_RUNTIME
+
+    @property
+    def is_integration(self) -> bool:
+        return self.actor_kind == ACTOR_INTEGRATION
+
+    @property
+    def is_agent_session(self) -> bool:
+        return self.actor_kind == ACTOR_AGENT_SESSION
+
+    def has_scope(self, scope: str) -> bool:
+        """Check an explicit narrow scope. An agent session can never answer asks."""
+        if self.is_agent_session and scope == SCOPE_ASKS_ANSWER:
+            return False
+        return scope in self.scopes
 
     @property
     def is_human_channel(self) -> bool:
@@ -208,6 +245,8 @@ class Principal:
             return False
         if self.is_runtime:
             return self.runtime_org_id == org_id
+        if self.is_integration or self.is_agent_session:
+            return self.scoped_org_id == org_id
         return self.has_capability(CAP_ORG_READ, org_id)
 
     def visible_org_ids(self) -> set[int] | None:
@@ -220,6 +259,8 @@ class Principal:
             return None
         if self.is_runtime:
             return {self.runtime_org_id} if self.runtime_org_id is not None else set()
+        if self.is_integration or self.is_agent_session:
+            return {self.scoped_org_id} if self.scoped_org_id is not None else set()
         return set(self.org_roles)
 
     # -- Runtime scope ----------------------------------------------------- #
@@ -236,6 +277,8 @@ class Principal:
 
 
 __all__ = [
+    "ACTOR_AGENT_SESSION",
+    "ACTOR_INTEGRATION",
     "ACTOR_OPERATOR",
     "ACTOR_RUNTIME",
     "CAPABILITY_MIN_ROLE",
@@ -247,12 +290,19 @@ __all__ = [
     "CHANNEL_BROWSER",
     "CHANNEL_LOCAL",
     "CREDENTIAL_ADMIN",
+    "CREDENTIAL_AGENT_SESSION",
     "CREDENTIAL_BOOTSTRAP",
+    "CREDENTIAL_INTEGRATION",
     "CREDENTIAL_OPERATOR",
     "CREDENTIAL_RUNTIME",
     "HUMAN_CHANNELS",
+    "INTEGRATION_SCOPES",
     "ORG_ROLES",
     "RUNTIME_OPERATIONS",
+    "SCOPE_ASKS_ANSWER",
+    "SCOPE_ASKS_READ",
+    "SCOPE_REQUESTS_CREATE",
+    "SCOPE_REQUESTS_READ",
     "Principal",
     "role_rank",
     "role_satisfies",

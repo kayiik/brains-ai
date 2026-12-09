@@ -526,6 +526,21 @@ class ApprovalRequest(Base):
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class DecisionEnvelope(Base):
+    """Post-freeze Decision Record metadata attached 1:1 to ``approval_requests``."""
+
+    __tablename__ = "decision_envelopes"
+    __table_args__ = (Index("ix_decision_envelopes_payload_sha256", "payload_sha256"),)
+    approval_request_id: Mapped[int] = mapped_column(
+        ForeignKey("approval_requests.id"), primary_key=True
+    )
+    options_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reuse_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    policy_rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
 class ApprovalRouting(Base):
     """Human-owned assignment and escalation metadata for an approval."""
 
@@ -561,6 +576,47 @@ class ApprovalDecision(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class DecisionReceipt(Base):
+    """Post-freeze Decision Record receipt digest attached 1:1 to ``approval_decisions``."""
+
+    __tablename__ = "decision_receipts"
+    approval_decision_id: Mapped[int] = mapped_column(
+        ForeignKey("approval_decisions.id"), primary_key=True
+    )
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    receipt_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class DecisionPolicy(Base):
+    """Per-tool policy-before-prompt rule (auto_approve, deny, or escalate)."""
+
+    __tablename__ = "decision_policies"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('auto_approve', 'deny', 'escalate')",
+            name="ck_decision_policies_decision",
+        ),
+        Index("ix_decision_policies_org_tool", "org_id", "tool_name"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"))
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"), nullable=True)
+    tool_name: Mapped[str] = mapped_column(String(128))
+    action_pattern: Mapped[str] = mapped_column(String(256), default="*")
+    decision: Mapped[str] = mapped_column(String(24))
+    reason: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by_operator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("operators.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
 
 
 class Handoff(Base):
@@ -2032,6 +2088,8 @@ class ApiCredential(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    session_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class Persona(Base):
@@ -2641,6 +2699,86 @@ class OnboardingStep(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+class IncomingRequest(Base):
+    """External incoming work request (M4 / #2, #18)."""
+
+    __tablename__ = "incoming_requests"
+    __table_args__ = (
+        Index("ix_incoming_requests_org_status", "org_id", "status"),
+        Index(
+            "uq_incoming_requests_org_idem",
+            "org_id",
+            "idempotency_key",
+            unique=True,
+            sqlite_where=text("idempotency_key IS NOT NULL"),
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"))
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payload_sha256: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(32), default="task")
+    title: Mapped[str] = mapped_column(String(256))
+    body: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(32), default="pending")
+    source: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    session_id: Mapped[str | None] = mapped_column(ForeignKey("agent_sessions.id"), nullable=True)
+    machine_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    worktree_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    result_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EnrolledMachine(Base):
+    """Per-machine thin daemon enrolment and heartbeat state (M4 / #1, #18)."""
+
+    __tablename__ = "enrolled_machines"
+    __table_args__ = (Index("ix_enrolled_machines_org", "org_id", "status"),)
+    machine_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"))
+    label: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    os: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    max_sessions: Mapped[int] = mapped_column(Integer, default=4)
+    status: Mapped[str] = mapped_column(String(16), default="online")
+    credential_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    enrolled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class SessionTurnState(Base):
+    """Durable active-turn and machine-attach state for the teardown guard (M4 / #18)."""
+
+    __tablename__ = "session_turn_states"
+    __table_args__ = (Index("ix_session_turn_states_machine", "machine_id"),)
+    session_id: Mapped[str] = mapped_column(ForeignKey("agent_sessions.id"), primary_key=True)
+    machine_id: Mapped[str | None] = mapped_column(
+        ForeignKey("enrolled_machines.machine_id"), nullable=True
+    )
+    request_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    worktree_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    active_turn_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

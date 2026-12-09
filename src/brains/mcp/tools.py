@@ -972,6 +972,10 @@ def file_decision_request_tool(
     body: str = "",
     proposed_answer: str | None = None,
     session_id: str | None = None,
+    options: list[dict] | None = None,
+    ttl_seconds: int | None = None,
+    reuse_prior: bool = False,
+    tool_name: str | None = None,
 ):
     return file_decision_request(
         workspace_path,
@@ -979,6 +983,10 @@ def file_decision_request_tool(
         body=body,
         proposed_answer=proposed_answer,
         session_id=session_id,
+        options=options,
+        ttl_seconds=ttl_seconds,
+        reuse_prior=reuse_prior,
+        tool_name=tool_name,
     )
 
 
@@ -988,6 +996,7 @@ def resolve_decision_tool(
     reasoning: str = "",
     status: str = "resolved",
     session_id: str | None = None,
+    expected_payload_sha256: str | None = None,
 ):
     """Resolve an approval request as the authenticated MCP principal.
 
@@ -1005,7 +1014,18 @@ def resolve_decision_tool(
         status=status,
         principal=resolve_local_principal(),
         resolving_session_id=session_id,
+        expected_payload_sha256=expected_payload_sha256,
     )
+
+
+def wait_decision_tool(
+    code: str,
+    timeout_seconds: float = 15.0,
+):
+    """Durably wait for a Decision Record in SQLite and resume once answered or expired."""
+    from brains.control.decisions import wait_decision
+
+    return wait_decision(code, timeout_seconds=timeout_seconds)
 
 
 def list_open_decisions_tool(workspace_path: str | None = None):
