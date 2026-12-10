@@ -344,7 +344,12 @@ def test_v200a1_version_verdict_release_notes_and_registry_manifests(tmp_path: P
 
     # Curated release notes include upgrade path from legacy 0.0.1, and recorded demo exists.
     notes = (ROOT / "docs" / "releases" / "v2.0.0a1.md").read_text(encoding="utf-8")
-    assert "0.0.1" in notes and "2.0.0a1" in notes and "db backup" in notes
+    assert "0.0.1" in notes and "2.0.0a1" in notes and "brains-ai backup" in notes
+    # The upgrade steps must name commands that exist: `backup` is top-level (there is
+    # no `db backup` group command) and `db migrate` applies while `db migrations` only
+    # reports readiness.
+    assert "brains-ai db backup" not in notes
+    assert "brains-ai db migrate" in notes
 
     demo_asset = (ROOT / "docs" / "releases" / "v2.0.0a1-demo.txt").read_text(encoding="utf-8")
     assert "Brains AI 2.0.0a1" in demo_asset
