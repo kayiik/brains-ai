@@ -238,7 +238,7 @@ class NativeCoverageTests(unittest.TestCase):
         self.assertEqual(len(matrix["host"]) * len(matrix["python"]) * len(actions), 24)
         self.assertEqual(
             {item["os"] for item in matrix["host"]},
-            {"windows-2022", "macos-14", "ubuntu-24.04"},
+            {"windows-2022", "macos-15", "ubuntu-24.04"},
         )
         self.assertEqual(set(matrix["python"]), {"3.11", "3.12"})
 

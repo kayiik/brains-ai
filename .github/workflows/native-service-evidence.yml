@@ -62,7 +62,7 @@ jobs:
         host:
           - os: windows-2022
             manager: task-scheduler
-          - os: macos-14
+          - os: macos-15
             manager: launchd
           - os: ubuntu-24.04
             manager: systemd-user

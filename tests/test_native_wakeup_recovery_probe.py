@@ -86,19 +86,25 @@ def test_probe_child_environment_replaces_ambient_brains_and_home_state(
 def test_native_matrix_and_real_claude_probe_are_blocking() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     gate = workflow.split("\n  gate:\n", 1)[1]
+    assert "uses: ./.github/actions/native-adapter-probe" in workflow
+    composite = (ROOT / ".github/actions/native-adapter-probe/action.yml").read_text(
+        encoding="utf-8"
+    )
 
     assert "scripts/probe_native_wakeup_recovery.py" in workflow
-    assert "runner.os == 'Windows' || runner.os == 'macOS'" in workflow
-    assert '--candidate "${{ github.sha }}"' in workflow
+    assert "scripts/probe_native_wakeup_recovery.py" in composite
+    assert "runner.os == 'Windows' || runner.os == 'macOS'" in composite
+    assert '--candidate "${{ github.sha }}"' in composite
     assert "--package-manifest dist/native-wakeup-package-provenance.json" in workflow
-    assert "--invocation-path $invocation" in workflow
-    assert "steps.native-wakeup-evidence.outputs.evidence_path" in workflow
-    assert "--git-executable $git" in workflow
-    assert "--github-output" not in workflow
-    assert "if: success() &&" in workflow
-    assert "if: always() && (runner.os == 'Windows' || runner.os == 'macOS')" not in workflow
-    assert "steps.native-environment.outputs.python" in workflow
-    assert "if-no-files-found: error" in workflow
+    assert "--invocation-path $invocation" in composite
+    assert "steps.native-wakeup-evidence.outputs.evidence_path" in composite
+    assert "--git-executable $git" in composite
+    assert "--github-output" not in workflow + composite
+    assert "if: success() &&" in composite
+    assert "if: always() && (runner.os == 'Windows' || runner.os == 'macOS')" not in composite
+    assert "steps.native-environment.outputs.python" in composite
+    assert "if-no-files-found: error" in composite
+    assert "      - native-installation-probe\n" in gate
     assert "      - claude-wakeup-probe\n" in gate
 
 
