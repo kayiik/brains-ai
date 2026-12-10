@@ -98,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "manifest-sha256=$(sha256sum dist/native-wakeup-package-provenance.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: native-dist
         with:
           name: native-matrix-dist-${{ github.run_attempt }}
@@ -289,7 +289,7 @@ jobs:
         run: kill "$(cat hub.pid)" 2>/dev/null || true
       - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: brains-e2e-report
           path: |
