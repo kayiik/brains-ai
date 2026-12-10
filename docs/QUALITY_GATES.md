@@ -25,6 +25,17 @@ not wired into `release.yml` while the repository has a single maintainer. Live
 single-container Compose verification runs via
 `scripts/verify_decision_journey_compose.py`.
 
+The blocking gate shards the suite four ways for each supported Python version. Shards
+are packed by measured per-file runtime from `scripts/pytest_durations.json`, not by
+source size, so one heavy module cannot dictate the wall clock. Run
+`python scripts/run_pytest_shard.py --explain --shard-index 1 --shard-total 4` to see
+predicted shard seconds. The table is data: `scripts/refresh_pytest_durations.py`
+rebuilds it from a full `--durations=0` run, and
+`.github/workflows/refresh-pytest-durations.yml` proposes the refreshed table as a draft
+PR every week. A commit always produces the same file-to-shard mapping. Packing cannot
+go below the runtime of the largest single module, so an oversized module must be split
+before more shards help.
+
 ## Full repository gate
 
 ```console
