@@ -32,7 +32,9 @@ source size, so one heavy module cannot dictate the wall clock. Run
 predicted shard seconds. The table is data: `scripts/refresh_pytest_durations.py`
 rebuilds it from a full `--durations=0` run, and
 `.github/workflows/refresh-pytest-durations.yml` proposes the refreshed table as a draft
-PR every week. A commit always produces the same file-to-shard mapping.
+PR every week. A commit always produces the same file-to-shard mapping. Packing cannot
+go below the runtime of the largest single module, so an oversized module must be split
+before more shards help.
 
 ## Full repository gate
 
