@@ -48,4 +48,4 @@ def test_publication_jobs_share_approval_environment() -> None:
         environment = jobs[name]["environment"]
         assert (environment["name"] if isinstance(environment, dict) else environment) == "pypi"
         assert jobs[name]["needs"] == "qualify"
-    assert set(jobs["release"]["needs"]) == {"pypi", "docker"}
+    assert set(jobs["release"]["needs"]) == {"qualify", "pypi", "docker"}
