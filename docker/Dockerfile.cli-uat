@@ -20,7 +20,10 @@ RUN apt-get update \
       "@anthropic-ai/claude-code@${CLAUDE_VERSION}" \
       "@github/copilot@${COPILOT_VERSION}" \
       "opencode-ai@${OPENCODE_VERSION}" \
-      "@openai/codex@${CODEX_VERSION}"
+      "@openai/codex@${CODEX_VERSION}" \
+ && mkdir -p /opt/opencode-plugin-deps \
+ && printf '{"dependencies":{"@opencode-ai/plugin":"%s"}}\n' "${OPENCODE_VERSION}" > /opt/opencode-plugin-deps/package.json \
+ && npm install --prefix /opt/opencode-plugin-deps --no-audit --no-fund
 
 WORKDIR /opt/brains
 COPY pyproject.toml README.md LICENSE ./

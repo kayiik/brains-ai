@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -175,10 +176,26 @@ def main() -> None:
     ):
         raise RuntimeError("OpenCode plugin command or environment boundary is unsafe")
 
+    # Seed preinstalled @opencode-ai/plugin dependencies so OpenCode loads the
+    # plugin immediately without running a cold npm/bun install at probe time.
+    deps_root = Path(os.environ.get("BRAINS_OPENCODE_PLUGIN_DEPS_DIR", "/opt/opencode-plugin-deps"))
+    if (deps_root / "package.json").is_file() and (deps_root / "node_modules").is_dir():
+        opencode_cfg_dir = home / ".config/opencode"
+        for filename in ("package.json", "package-lock.json"):
+            src_file = deps_root / filename
+            if src_file.is_file():
+                shutil.copyfile(src_file, opencode_cfg_dir / filename)
+        shutil.copytree(
+            deps_root / "node_modules",
+            opencode_cfg_dir / "node_modules",
+            symlinks=True,
+        )
+
     environment = dict(os.environ)
     command = [
         "opencode",
         "run",
+        "--print-logs",
         "--format",
         "json",
         "--model",
