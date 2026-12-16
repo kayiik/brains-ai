@@ -17,12 +17,24 @@ repository gate owns generated core-surface validation with a fresh distribution
 
 CI is tiered into a fast blocking pull-request gate (`.github/workflows/ci.yml`, which
 verifies non-zero test execution via `scripts/check_junit_nonzero.py`) and a nightly,
-`main`, and release-tag native matrix (`.github/workflows/native-matrix.yml`). A release
-tag requires a successful aggregate `quality gate` run for the exact tagged commit plus
-`scripts/check_release_version.py`. `scripts/check_release_verdict.py` (independent
-non-author verdict) and the `native release gate` check are available but deliberately
-not wired into `release.yml` while the repository has a single maintainer. Live
-single-container Compose verification runs via
+`main`, and reusable release native matrix (`.github/workflows/native-matrix.yml`).
+The release workflow directly calls the native matrix and waits for its successful
+aggregate `native release gate`; a separate same-SHA check cannot substitute. Native
+qualification selects the newest exact-commit main-push CI run, requires its successful
+`quality gate`, and binds its run attempt and immutable qualified artifact. Missing,
+failed, cancelled, expired, or ambiguous evidence fails closed. A newer same-commit CI
+run or a rerun that changes the bound attempt requires new native qualification.
+
+The 24 native cases run in six OS/Python jobs, with four separate adapter invocations
+per job. Each invocation creates its own private wheel installation and synthetic home,
+checks restoration, and emits separate evidence. Windows DPAPI/ACL checks still run for
+every adapter; Windows/macOS Claude recovery proofs remain required. A failed adapter
+does not prevent the others being attempted, and the job fails unless all four succeed.
+
+Tags must match the package version via `scripts/check_release_version.py`.
+`scripts/check_release_verdict.py` remains an optional manual independent non-author
+verdict check under the single-maintainer policy; CI does not manufacture that review or
+human publication approval. Live single-container Compose verification runs via
 `scripts/verify_decision_journey_compose.py`.
 
 ## Full repository gate
@@ -54,11 +66,18 @@ substitutes for required native service-manager, atomic-exchange, or owner-permi
 evidence, or establishes reboot persistence.
 
 Candidate qualification must bind the source, wheel, sdist, and OCI image manifest
-digests in one fail-closed result. Container runtime smoke must execute against that
-exact OCI image. Publication rebuilds the wheel and sdist from the tagged source rather
-than reusing the qualified files, so the binding that publication preserves is the
-source commit, not the artifact digests. Treat a mismatched or missing source binding as
-invalidating; reusing qualified artifacts end to end remains unimplemented.
+digests in one fail-closed result. Container runtime smoke executes against the exact
+candidate OCI digest before CI emits the qualified distribution. Native qualification
+downloads that immutable CI artifact without rebuilding; publication revalidates its CI
+origin and promotes the native-tested wheel, sdist, and recorded OCI digest. A mutable
+candidate tag is not publication evidence. Missing or mismatched source, attempt,
+artifact, or image binding invalidates qualification.
+
+Standalone main/nightly/manual native probes continue to build fresh diagnostic
+candidates so artifact expiry does not disable drift checks. Those results do not
+authorize publication. Release calls the matrix with `qualified-release: true`, which
+requires the exact CI-qualified distribution; there is no fresh-build fallback on that
+path.
 
 Platform service-manager behavior cannot be established by a Linux container. The
 guarded `scripts/probe_native_service_lifecycle.py` probe must run on a disposable native
@@ -130,11 +149,11 @@ following must hold for the exact commit proposed for the tag:
 1. Run the full repository gate from a clean checkout in Docker-isolated synthetic state.
    A healthy run exits zero, leaves no service, client configuration, database, or
    listener behind, and does not mount or address an operator's Brains installation.
-2. Require the existing CI workflow to pass for that same commit. Its native installation
-   matrix installs the candidate wheel on Windows, macOS, and Linux for both supported
-   Python versions and every supported adapter, then verifies reversible wiring evidence.
-   This condition is machine-enforced: the release workflow's `qualify` job refuses to
-   publish unless the aggregate `quality gate` check succeeded for the tagged commit.
+2. Require successful main-push CI for that exact commit and its immutable qualified
+   artifact. The release's reusable native matrix installs that same wheel on Windows,
+   macOS, and Linux for both supported Python versions and every supported adapter, then
+   verifies reversible wiring evidence. Both the CI `quality gate` and the native
+   aggregate gate are required before the release's `qualify` job can publish.
 3. Require the existing Windows and macOS Claude recovery jobs for that commit to pass
    the native atomic-exchange, owner-permission, abrupt-interruption, exact-restoration,
    and pinned-Claude discovery/continuation probes.
@@ -147,8 +166,8 @@ following must hold for the exact commit proposed for the tag:
     a skipped or incomplete reboot check as passed.
 5. A human reviews the candidate identity and all required evidence before approving any
    merge to `main`, remote push, tag, or publication. The tag-triggered release workflow
-   verifies that the tag matches the package version, refuses to publish without a green
-   `quality gate` for that exact commit, promotes the exact pre-qualified artifacts (wheel,
+   verifies that the tag matches the package version, refuses to publish without green
+   CI and native gates for that exact commit, promotes the exact qualified artifacts (wheel,
    sdist, and OCI image) without rebuilding, and publishes only through its configured
    protected environment. A passing earlier commit or a Docker-only substitute does not
    qualify the tag.
@@ -161,7 +180,9 @@ workflow initiator cannot approve their own deployment; a sole reviewer who also
 the run blocks publication. Sharing an approval environment does not make the two uploads
 atomic, and already-published packages cannot be rolled back by rejecting the other job.
 
-Conditions 1, 3, and 4 are human-run and are not enforced by the release workflow.
+Conditions 1 and 4 remain human-run and are not enforced by the release workflow.
+Condition 3 is required by the native matrix called during release. Human review and
+protected-environment approval remain distinct from these automated checks.
 
 These are recurring release conditions, not backlog items or a dated evidence diary.
 
