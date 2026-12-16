@@ -513,7 +513,7 @@ def test_native_evidence_scaffold_is_manual_guarded_and_truthful() -> None:
     assert "workflow_dispatch:" in workflow
     assert "push:" not in workflow and "pull_request:" not in workflow
     assert "windows-2022" in workflow
-    assert "macos-14" in workflow
+    assert "macos-15" in workflow
     assert "ubuntu-24.04" in workflow
     assert "manager-cycle" in workflow
     assert "BRAINS_NATIVE_EVIDENCE_DISPOSABLE" in workflow
