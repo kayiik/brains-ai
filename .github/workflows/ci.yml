@@ -371,7 +371,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: package-artifact
         with:
-          name: dist
+          name: dist-${{ github.run_attempt }}
           path: dist/
           retention-days: 7
 
@@ -407,6 +407,8 @@ jobs:
 
   docker-smoke:
     name: docker image smoke
+    outputs:
+      candidate-image-digest: ${{ steps.candidate-build.outputs.digest }}
     needs: [docs, lint, typecheck]
     runs-on: ubuntu-latest
     permissions:
@@ -486,6 +488,29 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Smoke the exact published candidate image digest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CANDIDATE_DIGEST: ${{ steps.candidate-build.outputs.digest }}
+          CANDIDATE_IMAGE: ghcr.io/${{ github.repository_owner }}/brains-ai
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker run -d --name brains-candidate-smoke "$CANDIDATE_IMAGE@$CANDIDATE_DIGEST"
+          status=starting
+          for i in $(seq 1 40); do
+            running=$(docker inspect -f '{{.State.Running}}' brains-candidate-smoke)
+            status=$(docker inspect -f '{{.State.Health.Status}}' brains-candidate-smoke)
+            [ "$status" = healthy ] && break
+            [ "$running" = true ] || break
+            sleep 2
+          done
+          docker logs brains-candidate-smoke
+          test "$status" = healthy
+      - name: Remove exact-candidate smoke container
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker rm -f brains-candidate-smoke || true
+
   gate:
     name: quality gate
     # Fast blocking PR gate (<5 min). Heavy native OS matrix, harness Docker
@@ -515,3 +540,31 @@ jobs:
             exit 1
           fi
           echo "ok: every required quality gate passed"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          merge-multiple: true
+          path: dist/
+      - name: Bind the exact tested OCI image to the qualified distribution
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CANDIDATE_DIGEST: ${{ needs.docker-smoke.outputs.candidate-image-digest }}
+        run: |
+          set -euo pipefail
+          python scripts/artifact_promotion.py update-oci \
+            --manifest dist/artifact-provenance.json \
+            --oci-digest "$CANDIDATE_DIGEST"
+          python scripts/artifact_promotion.py verify \
+            --dist dist --candidate "$GITHUB_SHA" \
+            --manifest dist/artifact-provenance.json \
+            --require-oci --expected-oci-digest "$CANDIDATE_DIGEST"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: qualified-dist-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
