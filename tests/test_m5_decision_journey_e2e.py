@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import httpx
+import yaml
 
 import brains
 from scripts.check_release_verdict import validate_verdict
@@ -349,12 +350,14 @@ def test_v200a1_version_verdict_release_notes_and_registry_manifests(tmp_path: P
     assert "Brains AI 2.0.0a1" in demo_asset
     assert "valid=True audit_verified=True" in demo_asset
 
-    # release.yml gates the tag on the aggregate quality gate only; the independent
-    # non-author verdict and the native release gate are deliberately unwired while the
-    # repository has a single maintainer. The verdict tooling stays usable by hand.
+    # Release directly requires exact-candidate native qualification. The independent
+    # non-author verdict remains manual under the single-maintainer policy.
     release_wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert '"quality gate"' in release_wf
-    assert 'for required_check in "quality gate" "native release gate"' not in release_wf
+    release_jobs = yaml.safe_load(release_wf)["jobs"]
+    assert release_jobs["native"]["uses"] == "./.github/workflows/native-matrix.yml"
+    assert release_jobs["native"]["with"]["qualified-release"] is True
+    assert release_jobs["qualify"]["needs"] == "native"
+    assert "--verify-binding dist/qualified-ci-run.json" in release_wf
     assert "Verify independent non-author release verdict" not in release_wf
     assert 'check_release_verdict.py "$GITHUB_REF_NAME"' not in release_wf
     assert '--notes-file "docs/releases/${TAG}.md"' in release_wf

@@ -3,8 +3,9 @@ name: release
 # Triggered by a SemVer tag push (e.g. `v0.1.0a3`, `v0.2.0`, `v1.0.0`).
 #
 # Exact-Artifact Promotion:
-#   1. qualify    — refuse to publish unless ci's aggregate `quality gate` check
-#                   succeeded for this exact tagged commit; download and verify
+#   1. native     — require successful exact-commit CI and all 24 isolated native cases.
+#      qualify    — revalidate that CI attempt and the exact native-tested artifacts;
+#                   download and verify
 #                   the exact pre-built wheel, sdist, and provenance manifest from CI
 #                   without rebuilding.
 #   2. pypi       — publish the exact qualified wheel + sdist to PyPI via Trusted
@@ -43,71 +44,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  native:
+    name: qualify exact candidate on every native platform
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    uses: ./.github/workflows/native-matrix.yml
+    with:
+      qualified-release: true
+
   qualify:
-    name: verify tagged commit passed ci and retrieve exact qualified artifacts
+    name: verify native qualification and retrieve exact qualified artifacts
+    needs: native
     runs-on: ubuntu-latest
+    outputs:
+      release-dist-id: ${{ steps.release-dist.outputs.artifact-id }}
     permissions:
       contents: read
       checks: read
       actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # Publication is gated on evidence, not on intent. A tag only ships if the
-      # aggregate `quality gate` check completed successfully for this exact
-      # commit. A passing earlier commit, a cancelled run, or no run at all all
-      # fail closed. Remedy: re-run ci on the tagged commit until it is green.
-      #
-      # Deliberately not required here (single-maintainer repo, re-enable when a
-      # second author is present): the `native release gate` check and the
-      # independent non-author verdict. Both remain available manually:
-      #   python scripts/check_release_verdict.py vX.Y.Z
-      - name: Require green quality gate for this exact commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          sha="$(git rev-parse HEAD)"
-          echo "tagged commit: ${sha}"
-          encoded="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "quality gate")"
-          conclusion="$(
-            gh api \
-              "repos/${GITHUB_REPOSITORY}/commits/${sha}/check-runs?check_name=${encoded}" \
-              --jq '[.check_runs[] | select(.status == "completed")]
-                    | sort_by(.completed_at)
-                    | last
-                    | .conclusion // empty'
-          )"
-          if [ "${conclusion}" != "success" ]; then
-            echo "::error::quality gate is '${conclusion:-missing}' for ${sha}; refusing to publish"
-            exit 1
-          fi
-          echo "ok: quality gate succeeded for ${sha}"
-
+      # Native qualification is a dependency of this release run. It resolves one
+      # exact main-push CI attempt and tests its immutable wheel on all native cases.
+      # Independent non-author verdicts remain manual under the single-maintainer
+      # policy; this workflow cannot manufacture human or independent approval.
       - name: Verify tag matches package version
         run: python scripts/check_release_version.py "$GITHUB_REF_NAME"
-
-      - name: Download exact qualified dist artifacts from CI
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.native.outputs.native-dist-id }}
+          merge-multiple: true
+          path: dist/
+      - name: Revalidate the native-tested CI run, attempt, and artifact origin
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          sha="$(git rev-parse HEAD)"
-          echo "Finding qualifying CI run for commit ${sha}..."
-          run_id="$(
-            gh run list \
-              --commit "${sha}" \
-              --workflow ci.yml \
-              --json databaseId,conclusion \
-              --jq '[.[] | select(.conclusion == "success")] | .[0].databaseId // empty'
-          )"
-          if [ -z "${run_id}" ]; then
-            echo "::error::could not find successful CI run for ${sha}"
-            exit 1
-          fi
-          echo "Found qualifying CI run: ${run_id}"
-          mkdir -p dist
-          gh run download "${run_id}" --name dist --dir dist
-          ls -la dist
+        run: >-
+          python scripts/require_successful_ci.py
+          --candidate "$GITHUB_SHA"
+          --verify-binding dist/qualified-ci-run.json
 
       - name: Verify exact artifact provenance without rebuilding
         run: |
@@ -116,11 +92,12 @@ jobs:
           python scripts/artifact_promotion.py verify \
             --dist dist \
             --candidate "${sha}" \
-            --manifest dist/artifact-provenance.json
+            --manifest dist/artifact-provenance.json --require-oci
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: release-dist
         with:
-          name: dist
+          name: release-dist-${{ github.run_attempt }}
           path: dist/
           retention-days: 14
 
@@ -136,7 +113,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: dist
+          artifact-ids: ${{ needs.qualify.outputs.release-dist-id }}
+          merge-multiple: true
           path: dist/
       - name: Stage distribution packages for PyPI
         run: |
@@ -186,12 +164,27 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, 'a') && !contains(github.ref_name, 'b') && !contains(github.ref_name, 'rc') }}
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.qualify.outputs.release-dist-id }}
+          merge-multiple: true
+          path: dist/
+
       - name: Promote exact candidate image to release tags
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
-          candidate_image="ghcr.io/${{ github.repository_owner }}/brains-ai:candidate-${{ github.sha }}"
+          python scripts/artifact_promotion.py verify \
+            --dist dist --candidate "$GITHUB_SHA" \
+            --manifest dist/artifact-provenance.json --require-oci
+          candidate_image="$(python - <<'PY_IMAGE'
+          import json
+          manifest = json.load(open("dist/artifact-provenance.json", encoding="utf-8"))
+          image = manifest["artifacts"]["container"]
+          print(f"{image['registry']}/{image['repository']}@{image['oci_manifest_digest']}")
+          PY_IMAGE
+          )"
           tag_args=()
           while IFS= read -r tag; do
             [ -z "$tag" ] && continue
@@ -202,7 +195,7 @@ jobs:
 
   release:
     name: create GitHub Release
-    needs: [pypi, docker]
+    needs: [qualify, pypi, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -212,7 +205,8 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: dist
+          artifact-ids: ${{ needs.qualify.outputs.release-dist-id }}
+          merge-multiple: true
           path: dist/
       - name: Create release
         env:
