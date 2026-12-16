@@ -414,8 +414,12 @@ def test_windows_binding_acl_proof_is_required_by_native_ci() -> None:
     workflow = (
         Path(__file__).parents[1] / ".github" / "workflows" / "native-matrix.yml"
     ).read_text(encoding="utf-8")
-    assert "if: runner.os == 'Windows'" in workflow
-    assert "-k windows_managed_binding_is_dpapi_protected_and_acl_verified" in workflow
+    assert "uses: ./.github/actions/native-adapter-probe" in workflow
+    composite = (
+        Path(__file__).parents[1] / ".github/actions/native-adapter-probe/action.yml"
+    ).read_text(encoding="utf-8")
+    assert "if: runner.os == 'Windows'" in composite
+    assert "-k windows_managed_binding_is_dpapi_protected_and_acl_verified" in composite
 
 
 def test_windows_acl_tools_ignore_ambient_path_shadowing(tmp_path, monkeypatch) -> None:

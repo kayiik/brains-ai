@@ -3185,10 +3185,10 @@ def test_native_workflows_declare_full_matrix_and_success_only_upload() -> None:
         )
         job = workflow["jobs"][job_name]
         matrix = job["strategy"]["matrix"]
-        assert matrix == {
+        expected_matrix = {
             "host": [
                 {"os": "windows-2022", "manager": "task-scheduler"},
-                {"os": "macos-14", "manager": "launchd"},
+                {"os": "macos-15", "manager": "launchd"},
                 {"os": "ubuntu-24.04", "manager": "systemd-user"},
             ],
             "python": ["3.11", "3.12"],
@@ -3200,6 +3200,31 @@ def test_native_workflows_declare_full_matrix_and_success_only_upload() -> None:
             step for step in steps if step.get("name") == "Provision pinned supported OpenCode"
         )
         assert provision["run"].strip().endswith("npm install --global opencode-ai@1.18.25")
+        if filename == "native-matrix.yml":
+            invocations = [
+                step
+                for step in steps
+                if step.get("uses") == "./.github/actions/native-adapter-probe"
+            ]
+            assert [step["with"]["adapter"] for step in invocations] == expected_matrix.pop(
+                "adapter"
+            )
+            assert len(invocations) == 4
+            aggregate = steps[-1]
+            assert aggregate["if"] == "always()"
+            for invocation in invocations:
+                assert invocation["with"]["manager"] == "${{ matrix.host.manager }}"
+                assert invocation["with"]["python"] == "${{ matrix.python }}"
+                assert invocation["with"]["manifest-sha256"] == (
+                    "${{ needs.package.outputs.manifest-sha256 }}"
+                )
+                assert "${{ steps." + invocation["id"] + ".outcome }}" in aggregate["env"].values()
+            steps = yaml.safe_load(
+                (root / ".github/actions/native-adapter-probe/action.yml").read_text(
+                    encoding="utf-8"
+                )
+            )["runs"]["steps"]
+        assert matrix == expected_matrix
         verifier = next(
             step for step in steps if "verify_native_evidence.py" in str(step.get("run", ""))
         )
