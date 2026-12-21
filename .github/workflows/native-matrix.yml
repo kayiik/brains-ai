@@ -75,7 +75,7 @@ jobs:
             --manifest dist/artifact-provenance.json --require-oci
           test -f dist/native-wakeup-package-provenance.json
           cp "$RUNNER_TEMP/qualified-ci-run.json" dist/qualified-ci-run.json
-      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: ${{ !inputs.qualified-release }}
         with:
           enable-cache: true
@@ -218,7 +218,7 @@ jobs:
       BRAINS_PREWARM_INDEX_ON_SESSION: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - name: Set up Python
