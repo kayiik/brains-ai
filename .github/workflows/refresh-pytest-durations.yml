@@ -1,0 +1,101 @@
+name: refresh pytest duration table
+
+# The pytest shard packer (scripts/run_pytest_shard.py) balances by measured
+# per-file runtime from scripts/pytest_durations.json, not by file size (#21).
+# Runtimes drift as tests grow, so this job re-measures them on a real CI runner
+# weekly and opens a draft PR when the table has moved enough to matter.
+#
+# The mapping is deterministic for a given commit: only the table changes.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: refresh-pytest-durations
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+  BRANCH: chore/refresh-pytest-durations
+
+jobs:
+  refresh:
+    name: measure, repack, propose table
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+        with:
+          enable-cache: true
+      - name: Set up Python
+        run: uv python install 3.12
+      - name: Install project + dev extras
+        run: uv sync --extra dev
+      - name: Install checked TypeScript parser
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+
+      - name: Measure every sharded test file
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          mapfile -t files < <(uv run python scripts/run_pytest_shard.py \
+            --print-files --shard-index 1 --shard-total 1)
+          # --maxfail is deliberately not set: a red test still reports its runtime.
+          uv run python -m pytest -q --durations=0 --durations-min=0 \
+            --junitxml=reports/full.xml "${files[@]}" > reports/durations.log 2>&1 || true
+          tail -5 reports/durations.log
+
+      - name: Repack the duration table
+        run: |
+          set -euo pipefail
+          uv run python scripts/refresh_pytest_durations.py reports/durations.log \
+            --write --source "refresh-pytest-durations.yml @ ${{ github.sha }}"
+          for shards in 4 6; do
+            uv run python scripts/run_pytest_shard.py --explain \
+              --shard-index 1 --shard-total "$shards"
+          done
+
+      - name: Upload measurement evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pytest-durations
+          path: |
+            reports/durations.log
+            scripts/pytest_durations.json
+          retention-days: 30
+
+      - name: Propose the refreshed table
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- scripts/pytest_durations.json; then
+            echo "duration table unchanged; nothing to propose"
+            exit 0
+          fi
+          git config user.name "openbotgit[bot]"
+          git config user.email "335604065+openbotgit[bot]@users.noreply.github.com"
+          git switch --force-create "$BRANCH"
+          git add scripts/pytest_durations.json
+          git commit -m "chore(ci): refresh measured pytest durations for shard balancing"
+          git push --force origin "$BRANCH"
+          if gh pr list --head "$BRANCH" --state open --json number --jq 'length' | grep -qv '^0$'; then
+            echo "existing refresh PR updated"
+            exit 0
+          fi
+          gh pr create --draft --base main --head "$BRANCH" \
+            --title "chore(ci): refresh measured pytest durations" \
+            --body "Automated refresh of \`scripts/pytest_durations.json\` from a full \`--durations=0\` run on this runner. The shard packer balances by these measured runtimes (#21), so the table drifts as tests grow. Review the \`--explain\` output in the job log before merging."
