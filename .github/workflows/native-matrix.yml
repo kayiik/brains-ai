@@ -190,6 +190,95 @@ jobs:
             fi
           done
 
+  native-installation-probe-retry:
+    name: native package/wire probe — retry (${{ matrix.host.manager }}, py${{ matrix.python }})
+    needs: [package, native-installation-probe]
+    # One automatic re-run, only for the runner-provisioning failure class:
+    # the first attempt ended cancelled/abandoned (in the observed failures
+    # its legs recorded 0 steps and no log — no product code executed).
+    # A genuine failure (result=failure) is never retried or masked here.
+    if: always() && needs.package.result == 'success' && (needs.native-installation-probe.result == 'cancelled' || needs.native-installation-probe.result == 'abandoned')
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - os: windows-2022
+            manager: task-scheduler
+          - os: macos-15
+            manager: launchd
+          - os: ubuntu-24.04
+            manager: systemd-user
+        python: ["3.11", "3.12"]
+        transport: [streamable-http]
+    runs-on: ${{ matrix.host.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.native-dist-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/native-dist
+      - name: Provision pinned supported OpenCode
+        run: npm install --global opencode-ai@1.18.25
+      - name: Isolated copilot-cli native proof
+        id: copilot_cli
+        continue-on-error: true
+        uses: ./.github/actions/native-adapter-probe
+        with:
+          manager: ${{ matrix.host.manager }}
+          python: ${{ matrix.python }}
+          adapter: copilot-cli
+          manifest-sha256: ${{ needs.package.outputs.manifest-sha256 }}
+      - name: Isolated claude-code native proof
+        id: claude_code
+        continue-on-error: true
+        uses: ./.github/actions/native-adapter-probe
+        with:
+          manager: ${{ matrix.host.manager }}
+          python: ${{ matrix.python }}
+          adapter: claude-code
+          manifest-sha256: ${{ needs.package.outputs.manifest-sha256 }}
+      - name: Isolated codex native proof
+        id: codex
+        continue-on-error: true
+        uses: ./.github/actions/native-adapter-probe
+        with:
+          manager: ${{ matrix.host.manager }}
+          python: ${{ matrix.python }}
+          adapter: codex
+          manifest-sha256: ${{ needs.package.outputs.manifest-sha256 }}
+      - name: Isolated opencode native proof
+        id: opencode
+        continue-on-error: true
+        uses: ./.github/actions/native-adapter-probe
+        with:
+          manager: ${{ matrix.host.manager }}
+          python: ${{ matrix.python }}
+          adapter: opencode
+          manifest-sha256: ${{ needs.package.outputs.manifest-sha256 }}
+      - name: Require every adapter proof to succeed
+        if: always()
+        shell: bash
+        env:
+          COPILOT_RESULT: ${{ steps.copilot_cli.outcome }}
+          CLAUDE_RESULT: ${{ steps.claude_code.outcome }}
+          CODEX_RESULT: ${{ steps.codex.outcome }}
+          OPENCODE_RESULT: ${{ steps.opencode.outcome }}
+        run: |
+          set -euo pipefail
+          for result in "$COPILOT_RESULT" "$CLAUDE_RESULT" "$CODEX_RESULT" "$OPENCODE_RESULT"; do
+            if [ "$result" != success ]; then
+              echo "::error::native adapter proof missing or unsuccessful: $result"
+              exit 1
+            fi
+          done
+
   claude-wakeup-probe:
     name: pinned Claude wakeup probe
     runs-on: ubuntu-latest
@@ -305,6 +394,7 @@ jobs:
     needs:
       - package
       - native-installation-probe
+      - native-installation-probe-retry
       - claude-wakeup-probe
       - opencode-lifecycle-probe
       - brains-e2e
@@ -312,15 +402,38 @@ jobs:
       - name: Verify all native release checks passed
         run: |
           set -euo pipefail
-          for result in \
-            "${{ needs.package.result }}" \
-            "${{ needs.native-installation-probe.result }}" \
-            "${{ needs.claude-wakeup-probe.result }}" \
-            "${{ needs.opencode-lifecycle-probe.result }}" \
-            "${{ needs.brains-e2e.result }}"; do
-            if [ "$result" != "success" ]; then
-              echo "::error::native release gate failed (result=$result)"
-              exit 1
+          failed=0
+          check() {
+            # $1 = leg name, $2 = result, $3 = failure class
+            if [ "$2" = "success" ]; then
+              echo "ok: $1 passed"
+            else
+              echo "::error::native release gate failed: leg=$1 result=$2 class=$3"
+              failed=1
             fi
-          done
+          }
+          check "package" "${{ needs.package.result }}" "job-failure"
+          check "claude-wakeup-probe" "${{ needs.claude-wakeup-probe.result }}" "job-failure"
+          check "opencode-lifecycle-probe" "${{ needs.opencode-lifecycle-probe.result }}" "job-failure"
+          check "brains-e2e" "${{ needs.brains-e2e.result }}" "job-failure"
+          # The native probe passes on its first attempt, or on its single
+          # automatic retry when the first attempt never executed
+          # (cancelled/abandoned — the runner-provisioning class). A genuine
+          # first-attempt failure is reported as itself and never retried.
+          probe="${{ needs.native-installation-probe.result }}"
+          retry="${{ needs.native-installation-probe-retry.result }}"
+          if [ "$probe" = "success" ]; then
+            echo "ok: native-installation-probe passed"
+          elif [ "$probe" = "failure" ]; then
+            echo "::error::native release gate failed: leg=native-installation-probe result=failure class=job-failure"
+            failed=1
+          elif [ "$retry" = "success" ]; then
+            echo "ok: native-installation-probe passed on its automatic retry (first attempt result=$probe, class=cancelled-no-execution)"
+          else
+            echo "::error::native release gate failed: leg=native-installation-probe result=$probe class=cancelled-no-execution retry_result=$retry"
+            failed=1
+          fi
+          if [ "$failed" != "0" ]; then
+            exit 1
+          fi
           echo "ok: native release gate passed"
