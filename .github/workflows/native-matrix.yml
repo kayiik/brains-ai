@@ -42,7 +42,7 @@ jobs:
       manifest-sha256: ${{ steps.package-provenance.outputs.manifest-sha256 }}
       native-dist-id: ${{ steps.native-dist.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve successful main CI run and exact attempt artifact
         id: ci
         if: inputs.qualified-release
@@ -123,7 +123,7 @@ jobs:
         transport: [streamable-http]
     runs-on: ${{ matrix.host.os }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
@@ -194,7 +194,7 @@ jobs:
     name: pinned Claude wakeup probe
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Prove generated Claude hook discovery and continuation
         shell: pwsh
         run: ./scripts/run_docker_claude_wakeup_probe.ps1
@@ -203,7 +203,7 @@ jobs:
     name: pinned OpenCode lifecycle probe
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Prove plugin autoload and proof-bound restart lifecycle
         shell: pwsh
         run: ./scripts/run_docker_opencode_lifecycle_probe.ps1
@@ -217,7 +217,7 @@ jobs:
       BRAINS_E2E_KEY: ci-e2e-key
       BRAINS_PREWARM_INDEX_ON_SESSION: "0"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
         with:
           enable-cache: true
