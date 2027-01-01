@@ -17,11 +17,27 @@ see [setup and consent](docs/OPERATIONS.md#optional-ask-email-notifications).
 
 Brains requires Python 3.11 or 3.12.
 
+> **Install the version this README describes.** The current Brains is
+> `2.0.0a1`, published as a pre-release. A plain `pipx install brains-ai`
+> does **not** install it: PyPI's latest *stable* `brains-ai` is `1.6.0`, a
+> legacy release from this project's previous repository lineage, which does
+> not contain the v2 control plane described below. Install the pre-release
+> explicitly:
+
 ```text
 python -m pip install --user pipx
 python -m pipx ensurepath
-pipx install brains-ai
+pipx install --pip-args="--pre" "brains-ai==2.0.0a1"
 ```
+
+Or with plain pip:
+
+```text
+python -m pip install --pre "brains-ai==2.0.0a1"
+```
+
+Verify the install before continuing: `brains-ai --version` must print
+`2.0.0a1`. If it prints `1.6.0`, you have the legacy package, not this one.
 
 Initialize a Workspace, connect your agent tools, and run the service:
 
@@ -33,6 +49,11 @@ brains-ai serve-all
 ```
 
 Open `http://127.0.0.1:8787/app`. Keep the generated admin key private.
+
+If ports 8787 or 9877 are already in use on your machine, `serve-all` waits
+in a degraded state instead of starting: pass `--gateway-port` and
+`--mcp-port` to `brains-ai serve-all` to use different ports, and open
+`/app` on the gateway port you chose.
 
 Wiring edits only the managed entry in each tool's configuration. Your formatting and
 unrelated keys are preserved, and `brains-ai unwire` restores the file byte for byte.
