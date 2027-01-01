@@ -118,3 +118,5 @@ See [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), the
 The website source lives in [`site/`](site/README.md) on `main` and is deployed by
 GitHub Actions. See [website maintenance](docs/OPERATIONS.md#website-maintenance)
 for release synchronization and deployment checks.
+
+<!-- mcp-name: io.github.kayiik/brains-ai -->
